@@ -301,6 +301,14 @@ Not tried yet.
    where the two cross? Save, close and open the session: the candidates are there at once
    again. The analysis takes a quarter to a third longer than before (the log's "voice
    tracks are made" line comes with its end).
+16. **The takes folder of a synced song.** First, with every machine synced and Tony
+    closed everywhere, run `python tools/remove-unused-take-audio.py <songs folder>` once:
+    does it list only old `take-*.wav` files, and is each song's current take still there
+    after it deletes them? Then open a song, record into a take a few times, save, record
+    again, save, and look in `<song>.takes` before and after closing Tony: before, the
+    file the song was opened with and the first save's are there too; after, one file per
+    take. Open the song on the other machine once the sync is done: only those files come
+    down, and every take plays.
 
 ## 4. Lyrics
 
@@ -482,6 +490,12 @@ The design is in [port-android.md](port-android.md) and
     Record > Voice Threshold opens, shows which is ticked, and takes a tap; then
     section 3, item 10, with the reference on the phone's speaker. Nothing on the phone
     explains the entries: are "Off" and the dBFS figures clear enough there?
+14. **A synced song's takes folder after the phone ends Tony.** Open a saved song in the
+    sync app's folder, record into a take, go to the home screen (saved), come back,
+    record again, go to the home screen again, and swipe Tony away. The takes folder
+    still holds the file the song was opened with and the first save's. Open the song on
+    the desktop once the sync is done, or on the phone again: those two go, and the log
+    says "deleted 2 take audio file(s) the session no longer names".
 
 A Windows touch screen has not been tried either: Windows makes its own mouse events from
 touches, and its own right click from a press and hold.

@@ -657,9 +657,9 @@ protected:
     // --- The audio folder of the session (spec 6.4) ---
 
     // Where the next combined audio file of a take is to be written: the
-    // session's own "<name>.takes" folder once the session has a file, and
-    // the record directory before its first save, the save copying what is
-    // there into the folder.  "" if neither could be had
+    // record directory, before and after the session has a file.  A save
+    // copies into the session's own "<name>.takes" folder what it names.
+    // "" if there is none
     QString takeAudioDirectory();
 
     // The session's takes folder, made if it is not there yet.  "" if it
@@ -673,8 +673,11 @@ protected:
     QStringList m_takeFoldersMade;
 
     // The session file being written, from the start of saveSessionFile()
-    // to its end: toXml() names each take's audio relative to it
+    // to its end: toXml() names each take's audio relative to it, and
+    // lists the files in its folder the save leaves unnamed
+    // (TakesFile::obsoleteAfterSave())
     QString m_savingSessionPath;
+    QStringList m_savingObsolete;
 
     // Copy the audio of every take that is not in the folder of the
     // session being saved to into it, and point the takes at the copies

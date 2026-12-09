@@ -23,6 +23,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <map>
 #include <vector>
 
 /**
@@ -236,19 +237,54 @@ public:
      */
     const QStringList &getWrittenPaths() const { return m_written; }
 
+    // --- The files that session files name (spec 6.4) ---
+
     /**
-     * Keep this file whatever happens, because something outside this
-     * object refers to it: a session file that has been saved names the
-     * take's audio as it was at the time, and that file must still be
-     * there when the session is opened again.
+     * The session file at sessionPath, as it is on disk now, names these
+     * audio files for its takes: it has just been opened, or a save has
+     * just written it.  A file that a session file this run has opened
+     * or written names now is kept whatever happens, as it must be there
+     * when that session is opened again.  One that the same session file
+     * named before and does not now is kept for it no longer, and is no
+     * longer obsolete if it was.
      */
-    void protectPath(QString path);
+    void setSessionNames(QString sessionPath, QStringList audioPaths);
+
+    /// What setSessionNames() was last told for this session file
+    QStringList getSessionNames(QString sessionPath) const;
+
+    /// A session file this run has opened or written names this file now
+    bool isNamedBySession(QString path) const;
+
+    /**
+     * A save has just written the session file at sessionPath, naming
+     * the audio of every take as it is now.  obsolete holds the files in
+     * its takes folder that it named before and does not now
+     * (TakesFile::obsoleteAfterSave()): they are deleted when the
+     * session closes (removeObsoleteFiles()), as undo may want them
+     * until then.
+     */
+    void sessionSaved(QString sessionPath, QStringList obsolete);
+
+    /// The files that saves of this run have left unnamed, still there
+    const QStringList &getObsoletePaths() const { return m_obsolete; }
+
+    /**
+     * Delete the files that saves of this run have left unnamed, and
+     * return those that really went.  For the close of a session, once
+     * the user has saved it or not: what the takes refer to by then does
+     * not matter, only what the session files on disk name.  A file a
+     * session file names again is kept.  One that cannot be deleted
+     * stays on the list; the session file lists it as well, and the next
+     * opening of it tries again (TakesFile::removeObsoleteFiles()).
+     */
+    QStringList removeObsoleteFiles();
 
     /**
      * The files this run wrote that nothing refers to any more: every
      * one but the audio of a take -- any take, since a duplicate shares
-     * its file with the take it was made from -- and the protected ones.
-     * Files the user brought are never in the list.
+     * its file with the take it was made from -- and the ones a session
+     * file names.  Files the user brought are never in the list.
      */
     QStringList unusedWrittenFiles() const;
 
@@ -262,8 +298,8 @@ public:
     /**
      * Delete a file this run wrote that nothing will want again, and
      * forget it: a step on the way of an operation that undo knows only as
-     * a whole, the take before it and after it.  Not a take's file, a
-     * protected one or one the user brought.  True if it went.
+     * a whole, the take before it and after it.  Not a take's file, one a
+     * session file names or one the user brought.  True if it went.
      */
     bool discardWritten(QString path);
 
@@ -297,7 +333,12 @@ private:
 
     QStringList m_superseded;
     QStringList m_written;
-    QStringList m_protected;
+
+    // What each session file this run has opened or written names now,
+    // by TakesFile::fileKey() of its path
+    std::map<QString, QStringList> m_sessionNames;
+
+    QStringList m_obsolete;
 
     // The active take, or null.  The non-const one adds a take if there
     // is none: the first recording of a session makes "Take 1"

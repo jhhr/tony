@@ -477,6 +477,158 @@ private slots:
         QVERIFY(TakesFile::copyTakeAudioInto(takes, "") != "");
     }
 
+    // --- What a session's takes folder holds (spec 6.4) ---
+
+    // The files a session no longer names, relative to it as its takes'
+    // audio is, through the file and back.  Only inside <takes>
+    void obsolete_round_trip() {
+        SingingTakes takes;
+        takes.addTake("Take 1");
+        takes.restoreTake("C:/songs/My Song.takes/take-1.wav", Coverage());
+
+        QString element = TakesFile::toXml
+            (takes, "C:/songs/My Song.ton",
+             { "C:/songs/My Song.takes/take-0.wav",
+               "C:/songs/My Song.takes/a & b.wav", "C:/elsewhere/x.wav" });
+        QVERIFY2(element.contains("<obsolete audio=\"My Song.takes/take-0.wav\"/>"),
+                 qPrintable(element));
+
+        TakesFile::Takes read = readString(inDocument(element));
+        QCOMPARE(int(read.takes.size()), 1);
+        QCOMPARE(read.obsolete,
+                 QStringList({ "My Song.takes/take-0.wav",
+                               "My Song.takes/a & b.wav",
+                               "C:/elsewhere/x.wav" }));
+
+        // A session saved before the list, or with nothing on it
+        QVERIFY(!TakesFile::toXml(takes).contains("obsolete"));
+        QVERIFY(readString(inDocument(TakesFile::toXml(takes)))
+                .obsolete.isEmpty());
+
+        // An element of that name anywhere else is not ours
+        QString elsewhere = inDocument
+            ("<obsolete audio=\"take-9.wav\"/>\n" + TakesFile::toXml(takes));
+        QVERIFY(readString(elsewhere).obsolete.isEmpty());
+    }
+
+    // What a save leaves unnamed in the session's takes folder: what the
+    // session file names or lists before it, and what this run knows it
+    // named, that no take refers to now, that is there, inside the folder,
+    // and ours
+    void obsolete_after_save() {
+        QString home = m_dir.filePath("obsolete");
+        QVERIFY(QDir().mkpath(home));
+        QString session = QDir::cleanPath(home + "/song.ton");
+        QString folder = TakesFile::takesFolder(session);
+        QVERIFY(QDir().mkpath(folder));
+        auto inFolder = [&](QString name) {
+            return QDir::cleanPath(folder + "/" + name);
+        };
+
+        QString oldTake = inFolder("take-old.wav");
+        QString stillNamed = inFolder("take-kept.wav");
+        QString users = inFolder("vocals.wav");
+        QString outside = QDir::cleanPath(home + "/take-outside.wav");
+        QString gone = inFolder("take-gone.wav");
+        QString writtenCopy = inFolder("backing.wav");
+        QString listedCopy = inFolder("lead.wav");
+        QString knownOnly = inFolder("take-known.wav");
+        QString stray = inFolder("take-stray.wav");
+        for (QString path : { oldTake, stillNamed, users, outside,
+                              writtenCopy, listedCopy, knownOnly, stray }) {
+            QVERIFY(writeAudio(path));
+        }
+
+        // The session file as an earlier save left it
+        SingingTakes before;
+        int n = 0;
+        for (QString path : { oldTake, stillNamed, users, outside, gone,
+                              writtenCopy }) {
+            before.addTake(QString("Take %1").arg(++n));
+            before.restoreTake(path, Coverage());
+        }
+        {
+            sv::BZipFileDevice file(session);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(inDocument(TakesFile::toXml(before, session,
+                                                   { listedCopy }))
+                       .toUtf8());
+            file.close();
+        }
+
+        // The take now: in the file the session still names for it, after
+        // a save of this run copied the user's own file in as "backing.wav"
+        SingingTakes takes;
+        takes.addTake("Take 1");
+        takes.restoreTake(QDir::cleanPath(home + "/recorded.wav"), Coverage());
+        takes.relocateTake(0, writtenCopy);
+        takes.restoreTake(stillNamed, Coverage());
+        takes.setSessionNames(session, { knownOnly });
+
+        QCOMPARE(TakesFile::obsoleteAfterSave(takes, session),
+                 QStringList({ oldTake, writtenCopy, listedCopy,
+                               knownOnly }));
+
+        // With no session file there yet: what this run knows, only
+        QString unsaved = QDir::cleanPath(home + "/unsaved.ton");
+        QVERIFY(QDir().mkpath(TakesFile::takesFolder(unsaved)));
+        QString unsavedTake =
+            QDir::cleanPath(TakesFile::takesFolder(unsaved) + "/take-1.wav");
+        QVERIFY(writeAudio(unsavedTake));
+        QVERIFY(TakesFile::obsoleteAfterSave(takes, unsaved).isEmpty());
+        takes.setSessionNames(unsaved, { unsavedTake });
+        QCOMPARE(TakesFile::obsoleteAfterSave(takes, unsaved),
+                 QStringList { unsavedTake });
+
+        QVERIFY(TakesFile::obsoleteAfterSave(takes, "").isEmpty());
+
+        // Nothing was deleted by working it out
+        for (QString path : { oldTake, users, outside, writtenCopy,
+                              listedCopy, knownOnly, stray }) {
+            QVERIFY(QFileInfo::exists(path));
+        }
+    }
+
+    // Opening a session deletes what it lists as obsolete, where that is in
+    // its folder and no take of it names it
+    void remove_obsolete_files() {
+        QString home = m_dir.filePath("opened");
+        QVERIFY(QDir().mkpath(home));
+        QString session = QDir::cleanPath(home + "/song.ton");
+        QString folder = TakesFile::takesFolder(session);
+        QVERIFY(QDir().mkpath(folder));
+
+        QString left = QDir::cleanPath(folder + "/take-left.wav");
+        QString lead = QDir::cleanPath(folder + "/lead.wav");
+        QString named = QDir::cleanPath(folder + "/take-named.wav");
+        QString outside = QDir::cleanPath(home + "/take-outside.wav");
+        QString stray = QDir::cleanPath(folder + "/take-stray.wav");
+        for (QString path : { left, lead, named, outside, stray }) {
+            QVERIFY(writeAudio(path));
+        }
+
+        TakesFile::Takes stored;
+        stored.found = true;
+        stored.takes.push_back({ "Take 1", "song.takes/take-named.wav" });
+        stored.obsolete = QStringList({ "song.takes/take-left.wav", lead,
+                                        "song.takes/take-named.wav",
+                                        "take-outside.wav",
+                                        "song.takes/take-missing.wav" });
+
+        QCOMPARE(TakesFile::removeObsoleteFiles(session, stored),
+                 QStringList({ left, lead }));
+        QVERIFY(!QFileInfo::exists(left) && !QFileInfo::exists(lead));
+        QVERIFY2(QFileInfo::exists(named), "a file a take names was deleted");
+        QVERIFY2(QFileInfo::exists(outside),
+                 "a file outside the takes folder was deleted");
+        QVERIFY2(QFileInfo::exists(stray),
+                 "a file the session never listed was deleted");
+
+        // Again: nothing left to do
+        QVERIFY(TakesFile::removeObsoleteFiles(session, stored).isEmpty());
+        QVERIFY(TakesFile::removeObsoleteFiles("", stored).isEmpty());
+    }
+
     // The numbering carries on from the takes a session had, whatever has
     // happened to them since
     void reserved_names_carry_the_numbering_on() {

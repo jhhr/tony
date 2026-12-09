@@ -3630,6 +3630,16 @@ MainWindow::closeSession()
              << " superseded take audio file(s)" << endl;
     }
 
+    // And the files in a session's takes folder that a save of it named
+    // before and does not now: by now the user has saved or not, and
+    // nothing will undo back to them (spec 6.4)
+    gone = m_takes->removeObsoleteFiles();
+    if (!gone.isEmpty()) {
+        cerr << "MainWindow::closeSession: deleted " << gone.size()
+             << " take audio file(s) the saved session no longer names"
+             << endl;
+    }
+
     // A takes folder this run made and that has nothing left in it goes as
     // well (spec 6.4).  One with anything at all in it stays: what is in
     // it was not necessarily put there by us
@@ -7856,22 +7866,14 @@ MainWindow::eraseTakeEvents(const Coverage::Ranges &erased,
 QString
 MainWindow::takeAudioDirectory()
 {
-    // A take's combined audio belongs to the song, in the session's own
-    // folder beside the .ton (spec 6.4).  Before the first save there is
-    // no folder to put it in, so it goes to the record directory with the
-    // raw recordings, and the save copies it across
-    if (m_sessionFile != "") {
-        QString folder = ensureTakesFolder(m_sessionFile);
-        if (folder != "") return folder;
-
-        // Nowhere to write it beside the session: better in the record
-        // directory than nowhere at all, and the next save says so when it
-        // cannot copy it either
-        cerr << "MainWindow::takeAudioDirectory: could not make the takes "
-             << "folder of \"" << m_sessionFile << "\"; writing to the record "
-             << "directory instead" << endl;
-    }
-
+    // Every file a take goes through is written on this machine, with the
+    // raw recordings, even once the session has a file.  A take's audio
+    // belongs to the song, in the session's own folder beside the .ton
+    // (spec 6.4), but only as a save names it: the save copies it there
+    // (copyTakeAudioForSave()).  The folder then holds what the session
+    // file needs and nothing else -- not the file of every change, which
+    // undo keeps until the session closes -- and a folder that is synced
+    // to other machines does not carry them all there and back
     return RecordDirectory::getRecordDirectory();
 }
 
@@ -7944,6 +7946,12 @@ MainWindow::saveSessionFile(QString path)
     // one alone: it belongs to the .ton that is still there
     if (!copyTakeAudioForSave(path)) return false;
 
+    // What the file there names now and this save will not, read before
+    // it is written over: listed in it, and deleted when the session
+    // closes or, if it never does, when the file is next opened
+    m_savingObsolete = m_takes ?
+        TakesFile::obsoleteAfterSave(*m_takes, path) : QStringList();
+
     // What toXml() names the takes' audio relative to
     m_savingSessionPath = path;
     bool saved = MainWindowBase::saveSessionFile(path);
@@ -7952,12 +7960,10 @@ MainWindow::saveSessionFile(QString path)
     // The .ton that has just been written names the audio file of every
     // take of the session.  Recording into a take again writes another file
     // and supersedes that one, but the saved session still needs it, so it
-    // is not ours to delete when the session closes
-    if (saved && m_takes) {
-        for (const SingingTakes::Take &take : m_takes->getTakes()) {
-            m_takes->protectPath(take.audioPath);
-        }
-    }
+    // is not ours to delete when the session closes, until a save of the
+    // same file names another
+    if (saved && m_takes) m_takes->sessionSaved(path, m_savingObsolete);
+    m_savingObsolete.clear();
 
     return saved;
 }
@@ -7996,7 +8002,7 @@ MainWindow::toXml(QTextStream &out, bool asTemplate)
     }
 
     out << document.left(closing)
-        << TakesFile::toXml(*m_takes, m_savingSessionPath);
+        << TakesFile::toXml(*m_takes, m_savingSessionPath, m_savingObsolete);
 
     // The options the reference was analysed with, where they are known
     // (AnalysisSettings): not those chosen since without analysing again.
@@ -8126,6 +8132,21 @@ MainWindow::restoreTakes(QString sessionPath)
 
         // restoreTake() and not setTake(): nothing here supersedes a file
         m_takes->restoreTake(audioPath, coverage);
+    }
+
+    // What the session file names is kept until a save of it names
+    // something else, and what it lists as obsolete -- left behind by a
+    // save whose session never closed, here or on a machine its folder
+    // is synced with -- goes now (spec 6.4)
+    QStringList named;
+    for (const SingingTakes::Take &take : m_takes->getTakes()) {
+        named.push_back(take.audioPath);
+    }
+    m_takes->setSessionNames(sessionPath, named);
+    QStringList gone = TakesFile::removeObsoleteFiles(sessionPath, stored);
+    if (!gone.isEmpty()) {
+        cerr << "MainWindow::restoreTakes: deleted " << gone.size()
+             << " take audio file(s) the session no longer names" << endl;
     }
 
     int active = m_takes->indexOf(stored.active);

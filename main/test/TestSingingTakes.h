@@ -705,7 +705,7 @@ private slots:
 
     // A step on the way of an operation undo knows as a whole goes at
     // once: a file this run wrote and nothing holds. Not the take's own,
-    // a protected one or the user's
+    // one a session file names or the user's
     void a_written_step_is_discarded() {
         SingingTakes takes;
         QString loaded = writeRecording(1000, 0.5f);
@@ -722,7 +722,7 @@ private slots:
         QVERIFY(!takes.discardWritten(second));
         QVERIFY(!takes.discardWritten(loaded));
         QVERIFY(QFileInfo::exists(second) && QFileInfo::exists(loaded));
-        takes.protectPath(first);
+        takes.setSessionNames(m_dir.filePath("saved.ton"), { first });
         QVERIFY(!takes.discardWritten(first));
         QVERIFY(QFileInfo::exists(first));
 
@@ -748,7 +748,9 @@ private slots:
         QVERIFY(takes.spliceRecording(recording, 0, 0, -1,
                                       takeDirectory()).isEmpty());
         QString saved = takes.getAudioPath();
-        takes.protectPath(saved);
+        takes.sessionSaved(m_dir.filePath("kept.ton"), {});
+        QCOMPARE(takes.getSessionNames(m_dir.filePath("kept.ton")),
+                 QStringList { saved });
 
         QVERIFY(takes.spliceRecording(recording, 0, 5000, -1,
                                       takeDirectory()).isEmpty());
@@ -767,6 +769,125 @@ private slots:
         takes.clear();
         QVERIFY(takes.getWrittenPaths().isEmpty());
         QVERIFY(takes.unusedWrittenFiles().isEmpty());
+        QVERIFY(takes.getSessionNames(m_dir.filePath("kept.ton")).isEmpty());
+        QVERIFY(!takes.isNamedBySession(saved));
+    }
+
+    // A session file keeps what it names now: once a save of it names
+    // another file for the take, the one it named before is no longer
+    // kept for it, though one that another session file names still is
+    void a_session_file_keeps_only_what_it_names_now() {
+        SingingTakes takes;
+        QString recording = writeRecording(1000, 0.5f);
+        QVERIFY(takes.spliceRecording(recording, 0, 0, -1,
+                                      takeDirectory()).isEmpty());
+        const QString first = takes.getAudioPath();
+        const QString session = m_dir.filePath("song.ton");
+        takes.sessionSaved(session, {});
+
+        QVERIFY(takes.spliceRecording(recording, 0, 5000, -1,
+                                      takeDirectory()).isEmpty());
+        const QString second = takes.getAudioPath();
+        QVERIFY(takes.isNamedBySession(first));
+        QVERIFY(takes.unusedWrittenFiles().isEmpty());
+
+        takes.sessionSaved(session, {});
+        QCOMPARE(takes.getSessionNames(session), QStringList { second });
+        QVERIFY(!takes.isNamedBySession(first));
+        QVERIFY(takes.isNamedBySession(second));
+        QCOMPARE(takes.unusedWrittenFiles(), QStringList { first });
+
+        // Saved as another session, which names the first file
+        takes.setSessionNames(m_dir.filePath("other.ton"), { first });
+        QVERIFY(takes.isNamedBySession(first));
+        QVERIFY(takes.unusedWrittenFiles().isEmpty());
+
+        // A path written another way is the same file
+        QVERIFY(takes.isNamedBySession(QDir::toNativeSeparators(second)));
+        QCOMPARE(takes.getSessionNames(QDir::toNativeSeparators(session)),
+                 QStringList { second });
+
+        QVERIFY(takes.removeUnusedFiles().isEmpty());
+        QVERIFY(QFileInfo::exists(first) && QFileInfo::exists(second));
+    }
+
+    // What saves leave unnamed goes when the session closes: whatever the
+    // takes refer to by then, but never a file that a session file names
+    // again
+    void obsolete_files_are_deleted() {
+        SingingTakes takes;
+        QString recording = writeRecording(1000, 0.5f);
+        QVERIFY(takes.spliceRecording(recording, 0, 0, -1,
+                                      takeDirectory()).isEmpty());
+        const QString first = takes.getAudioPath();
+        QVERIFY(takes.spliceRecording(recording, 0, 5000, -1,
+                                      takeDirectory()).isEmpty());
+        const QString second = takes.getAudioPath();
+
+        // Files of the session's folder, as a save lists them
+        QString leftOne = writeRecording(1000, 0.1f);
+        QString leftTwo = writeRecording(1000, 0.2f);
+        QString namedAgain = writeRecording(1000, 0.3f);
+        QString otherSessions = writeRecording(1000, 0.4f);
+
+        const QString session = m_dir.filePath("song.ton");
+        takes.sessionSaved(session,
+                           { leftOne, leftTwo, namedAgain, otherSessions });
+        QCOMPARE(takes.getObsoletePaths(),
+                 QStringList({ leftOne, leftTwo, namedAgain,
+                               otherSessions }));
+
+        // Listed twice, kept once
+        takes.sessionSaved(session, { leftOne });
+        QCOMPARE(takes.getObsoletePaths().size(), 4);
+
+        // An undo back to one of them and a save that names it again
+        takes.restoreTake(namedAgain, Coverage());
+        takes.sessionSaved(session, {});
+        QVERIFY(!takes.getObsoletePaths().contains(namedAgain));
+
+        takes.setSessionNames(m_dir.filePath("other.ton"), { otherSessions });
+
+        // The take refers to the first of them when the session closes,
+        // which counts for nothing: the session file does not name it
+        takes.restoreTake(leftOne, Coverage());
+        QCOMPARE(takes.removeObsoleteFiles(),
+                 QStringList({ leftOne, leftTwo }));
+        QVERIFY2(!QFileInfo::exists(leftOne) && !QFileInfo::exists(leftTwo),
+                 "a file the saved session no longer names was kept");
+        QVERIFY2(QFileInfo::exists(namedAgain),
+                 "a file the session named again was deleted");
+        QVERIFY2(QFileInfo::exists(otherSessions),
+                 "a file another session file names was deleted");
+        QVERIFY(takes.getObsoletePaths().isEmpty());
+        QVERIFY(takes.removeObsoleteFiles().isEmpty());
+
+        // The take's files that undo kept are not the session's business
+        QVERIFY(QFileInfo::exists(first) && QFileInfo::exists(second));
+
+        takes.sessionSaved(session, { second });
+        takes.clear();
+        QVERIFY(takes.getObsoletePaths().isEmpty());
+    }
+
+    // A file this run wrote that a save then left unnamed goes once, and
+    // is forgotten as written as well
+    void an_obsolete_file_we_wrote_goes_once() {
+        SingingTakes takes;
+        QString recording = writeRecording(1000, 0.5f);
+        QVERIFY(takes.spliceRecording(recording, 0, 0, -1,
+                                      takeDirectory()).isEmpty());
+        const QString first = takes.getAudioPath();
+        const QString session = m_dir.filePath("once.ton");
+        takes.sessionSaved(session, {});
+        QVERIFY(takes.spliceRecording(recording, 0, 5000, -1,
+                                      takeDirectory()).isEmpty());
+        takes.sessionSaved(session, { first });
+
+        QCOMPARE(takes.removeObsoleteFiles(), QStringList { first });
+        QVERIFY(!takes.getWrittenPaths().contains(first));
+        QVERIFY(!takes.getSupersededPaths().contains(first));
+        QVERIFY(takes.removeUnusedFiles().isEmpty());
     }
 
     // The question before recording over something: asked inside the

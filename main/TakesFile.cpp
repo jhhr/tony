@@ -61,18 +61,27 @@ QString directoryOf(QString cleanedPath)
     return cleanedPath.left(slash);
 }
 
-// One file, under one name: for telling whether two takes are sharing
-// their audio
-QString fileKey(QString path)
+// A name Tony gives a take's file: SingingTakes::nextAudioPath()'s, and a
+// copy of one, which freeCopyPath() may give a "-2" of its own
+bool isTakeFileName(QString path)
 {
-    QString key = cleaned(path);
-    return nameCase == Qt::CaseInsensitive ? key.toLower() : key;
+    QString name = QFileInfo(path).fileName();
+    return name.startsWith("take-", nameCase) &&
+        name.endsWith(".wav", nameCase);
 }
 
 }
 
 QString
-TakesFile::toXml(const SingingTakes &takes, QString sessionPath, QString indent)
+TakesFile::fileKey(QString path)
+{
+    QString key = cleaned(path);
+    return nameCase == Qt::CaseInsensitive ? key.toLower() : key;
+}
+
+QString
+TakesFile::toXml(const SingingTakes &takes, QString sessionPath,
+                 const QStringList &obsolete, QString indent)
 {
     QString xml;
 
@@ -88,6 +97,13 @@ TakesFile::toXml(const SingingTakes &takes, QString sessionPath, QString indent)
                  XmlExportable::encodeEntities(take.name),
                  XmlExportable::encodeEntities
                  (relativeAudioPath(sessionPath, take.audioPath)));
+    }
+
+    for (const QString &path : obsolete) {
+        xml += QString("%1  <obsolete audio=\"%2\"/>\n")
+            .arg(indent,
+                 XmlExportable::encodeEntities
+                 (relativeAudioPath(sessionPath, path)));
     }
 
     xml += QString("%1</takes>\n").arg(indent);
@@ -131,6 +147,9 @@ TakesFile::readFrom(QXmlStreamReader &reader)
                 take.audioPath = reader.attributes().value("audio").toString();
                 // A take is its name: one without a name is no take
                 if (take.name != "") takes.takes.push_back(take);
+            } else if (inTakes && name == "obsolete") {
+                QString path = reader.attributes().value("audio").toString();
+                if (path != "") takes.obsolete.push_back(path);
             }
             break;
         }
@@ -303,4 +322,81 @@ TakesFile::copyTakeAudioInto(SingingTakes &takes, QString folder)
     }
 
     return "";
+}
+
+QStringList
+TakesFile::obsoleteAfterSave(const SingingTakes &takes, QString sessionPath)
+{
+    QString folder = takesFolder(sessionPath);
+    if (folder == "") return {};
+
+    // What the session file names before the save, as it is on disk (a
+    // Save As may write over a session this run never opened), and as
+    // this run knows it (it may have gone from the disk since).  What it
+    // lists as obsolete already was judged ours when it was listed
+    QStringList before, listed;
+    Takes stored = read(sessionPath);
+    for (const Take &take : stored.takes) {
+        if (take.audioPath != "") {
+            before.push_back(resolveAudioPath(sessionPath, take.audioPath));
+        }
+    }
+    for (const QString &path : stored.obsolete) {
+        listed.push_back(fileKey(resolveAudioPath(sessionPath, path)));
+        before.push_back(resolveAudioPath(sessionPath, path));
+    }
+    before += takes.getSessionNames(sessionPath);
+
+    QStringList named, written;
+    for (const SingingTakes::Take &take : takes.getTakes()) {
+        if (take.audioPath != "") named.push_back(fileKey(take.audioPath));
+    }
+    for (const QString &path : takes.getWrittenPaths()) {
+        written.push_back(fileKey(path));
+    }
+
+    QStringList obsolete, seen;
+    for (const QString &path : before) {
+        QString key = fileKey(path);
+        if (seen.contains(key)) continue;
+        seen.push_back(key);
+
+        if (named.contains(key)) continue;
+        if (!isInFolder(folder, path)) continue;
+        if (!QFileInfo(path).isFile()) continue;
+        if (!listed.contains(key) && !written.contains(key) &&
+            !isTakeFileName(path)) {
+            continue;
+        }
+
+        obsolete.push_back(cleaned(path));
+    }
+
+    return obsolete;
+}
+
+QStringList
+TakesFile::removeObsoleteFiles(QString sessionPath, const Takes &stored)
+{
+    QString folder = takesFolder(sessionPath);
+    if (folder == "") return {};
+
+    QStringList named;
+    for (const Take &take : stored.takes) {
+        if (take.audioPath != "") {
+            named.push_back
+                (fileKey(resolveAudioPath(sessionPath, take.audioPath)));
+        }
+    }
+
+    QStringList gone;
+    for (const QString &listed : stored.obsolete) {
+        QString path = resolveAudioPath(sessionPath, listed);
+        if (named.contains(fileKey(path))) continue;
+        if (!isInFolder(folder, path)) continue;
+        if (!QFileInfo(path).isFile()) continue;
+        if (QFile::remove(path)) gone.push_back(path);
+    }
+
+    return gone;
 }
