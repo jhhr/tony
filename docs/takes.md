@@ -383,13 +383,32 @@ superseded file sent each one everywhere.
   file that names another lets the old one go;
 - **obsolete** paths: files in a session's takes folder that a save of it named before and
   does not now (`TakesFile::obsoleteAfterSave()`, worked out before the file is written
-  over: what the file on disk names and lists, and what this run knows it named).
+  over: what this run knows the file named, and what it lists as obsolete already). **Not
+  what the file on disk names that this run never knew of**: another machine's recording,
+  saved there while this run went on, or the takes of another session a Save As writes
+  over. Those stay in the folder, unnamed, where the user can find them.
 
 `closeSession()`, once the user has saved or not, deletes files this run wrote that no take
 refers to and no session file names, and then the obsolete ones that no session file
 names again, **whatever the takes refer to**: an undo past a save that was not saved is
 what was discarded, and the file on disk does not name it. Until the close an undo can go
 back to any of them. A session closed without a save deletes nothing in its folder.
+
+- **A copy of the session keeps what it names.** Before deleting anything in a takes
+  folder, at a close and at an opening, Tony reads the `.ton` files beside the folder whose
+  names begin with the session's (`TakesFile::namedBesideTheirFolders()`): the session as
+  it is on disk now, a copy the user made (`My Song - Copy.ton`), and the conflict copy a
+  sync client makes of a session saved on two machines at once (`My Song-LAPTOP.ton`). A
+  file any of them names stays. Not every `.ton` in the directory: each is read whole and
+  unpacked, a folder of songs may hold many, and a sync client that keeps files in the
+  cloud until they are opened would fetch every one. A copy under a name that does not
+  begin with the session's (`Backup of My Song.ton`) is not seen.
+- **Nothing goes while a take's file is missing.** A sync client can bring the `.ton`
+  before the take file it names; if that never comes, the file the take had before is all
+  there is of it. An opening that finds a file the `.ton` names missing deletes nothing
+  (`restoreTakes()`), and neither does a close while a take's file is missing
+  (`SingingTakes::removeObsoleteFiles()`). The `.ton` keeps the list, and the first
+  opening that finds every file there deletes them.
 
 - Only **ours** become obsolete: a file this run wrote, one a session file listed as
   obsolete already, or one named `take-*.wav` (`nextAudioPath()` and its copies). A file
@@ -449,7 +468,7 @@ base call so the queued `analyseRestoredSingingModel()` stands aside):
 2. No `<takes>` element: an old session. Derived layers and take-named layers go too.
 3. Reserve names, add each take, read coverage from its strip, resolve its audio path
    against the `.ton`'s directory. Record what the file names, and delete what it lists
-   as obsolete ([above](#files-on-disk)).
+   as obsolete, unless a file it names is missing ([above](#files-on-disk)).
 4. `activateTake()` — the same path a switch uses. **Nothing is analysed.**
 5. Missing audio is reported in **one** warning naming the folder. The take still shows
    pitch, notes and coverage. Recording into it is refused: the splice needs the file.
@@ -486,7 +505,8 @@ Things to know, none of which stops the feature being used. See also
   Now brings it back).
 - **Two machines with one song open at once**: the close on one deletes what its saves
   left unnamed, which the other's session may still name if it saves last. The sync
-  client's conflict copy of the `.ton` names files that may be gone.
+  client's conflict copy of the `.ton` keeps what it names only if it is beside the folder
+  by the time of the close.
 - `commitData()` (crash/logout save to `~/.sv1`) goes through `saveSessionFile()`, so it
   copies the takes there **and points the running session's takes at the copies**. The
   next ordinary save brings them back.

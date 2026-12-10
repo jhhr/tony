@@ -308,7 +308,9 @@ Not tried yet.
     again, save, and look in `<song>.takes` before and after closing Tony: before, the
     file the song was opened with and the first save's are there too; after, one file per
     take. Open the song on the other machine once the sync is done: only those files come
-    down, and every take plays.
+    down, and every take plays. Then copy the song's `.ton` in the file manager (`<song> -
+    Copy.ton`), record into the song and save it, and close Tony: the file the copy names
+    is still in the folder, and the copy opens with every take playing.
 
 ## 4. Lyrics
 

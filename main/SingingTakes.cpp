@@ -333,9 +333,21 @@ SingingTakes::sessionSaved(QString sessionPath, QStringList obsolete)
 QStringList
 SingingTakes::removeObsoleteFiles()
 {
+    // A take whose file is not there -- the session was opened before the
+    // sync client had brought it -- may have nothing else left if it never
+    // comes: the files stay until an opening finds them all there
+    for (const Take &take : m_takes) {
+        if (take.audioPath != "" && !QFile::exists(take.audioPath)) {
+            return {};
+        }
+    }
+
+    QStringList beside = TakesFile::namedBesideTheirFolders(m_obsolete);
+
     QStringList gone, left;
     for (const QString &path : m_obsolete) {
         if (isNamedBySession(path)) continue;
+        if (beside.contains(TakesFile::fileKey(path))) continue;
         if (QFile::remove(path)) {
             gone.push_back(path);
         } else if (QFile::exists(path)) {
@@ -368,6 +380,16 @@ SingingTakes::unusedWrittenFiles() const
         if (unused.contains(path)) continue;
         unused.push_back(path);
     }
+
+    // A copy a save made in a takes folder may be named by a copy of the
+    // session file there, which this run knows nothing of
+    QStringList beside = TakesFile::namedBesideTheirFolders(unused);
+    unused.erase(std::remove_if(unused.begin(), unused.end(),
+                                [&](const QString &path) {
+                                    return beside.contains
+                                        (TakesFile::fileKey(path));
+                                }),
+                 unused.end());
     return unused;
 }
 

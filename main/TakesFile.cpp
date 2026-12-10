@@ -70,6 +70,26 @@ bool isTakeFileName(QString path)
         name.endsWith(".wav", nameCase);
 }
 
+const QString takesSuffix = ".takes";
+
+// The takes folder a cleaned path is in, at any depth: the nearest folder
+// above it with a name as takesFolder() gives one.  "" for none
+QString takesFolderHolding(QString cleanedPath)
+{
+    QString folder = directoryOf(cleanedPath);
+    while (folder != "" && folder != "/") {
+        QString name = folder.mid(folder.lastIndexOf('/') + 1);
+        if (name.length() > takesSuffix.length() &&
+            name.endsWith(takesSuffix, nameCase)) {
+            return folder;
+        }
+        QString up = directoryOf(folder);
+        if (up == folder) break;
+        folder = up;
+    }
+    return "";
+}
+
 }
 
 QString
@@ -182,7 +202,7 @@ TakesFile::takesFolder(QString sessionPath)
     if (dot > 0) name = name.left(dot);
     if (name == "") return "";
 
-    name += ".takes";
+    name += takesSuffix;
 
     if (directory == "") return name;
     if (directory == "/") return "/" + name;
@@ -330,22 +350,19 @@ TakesFile::obsoleteAfterSave(const SingingTakes &takes, QString sessionPath)
     QString folder = takesFolder(sessionPath);
     if (folder == "") return {};
 
-    // What the session file names before the save, as it is on disk (a
-    // Save As may write over a session this run never opened), and as
-    // this run knows it (it may have gone from the disk since).  What it
-    // lists as obsolete already was judged ours when it was listed
-    QStringList before, listed;
+    // What this run knows the session file to have named: what it held
+    // when it was opened or this run last saved it.  Not what it names on
+    // disk now, which may be another machine's newer recording, or the
+    // takes of a session a Save As writes over.  What it lists as obsolete
+    // already goes on the list again: it was judged ours when it was
+    // listed, and an opening that could not delete it yet must not lose it
+    QStringList before = takes.getSessionNames(sessionPath);
+    QStringList listed;
     Takes stored = read(sessionPath);
-    for (const Take &take : stored.takes) {
-        if (take.audioPath != "") {
-            before.push_back(resolveAudioPath(sessionPath, take.audioPath));
-        }
-    }
     for (const QString &path : stored.obsolete) {
         listed.push_back(fileKey(resolveAudioPath(sessionPath, path)));
         before.push_back(resolveAudioPath(sessionPath, path));
     }
-    before += takes.getSessionNames(sessionPath);
 
     QStringList named, written;
     for (const SingingTakes::Take &take : takes.getTakes()) {
@@ -389,14 +406,67 @@ TakesFile::removeObsoleteFiles(QString sessionPath, const Takes &stored)
         }
     }
 
-    QStringList gone;
+    QStringList candidates;
     for (const QString &listed : stored.obsolete) {
         QString path = resolveAudioPath(sessionPath, listed);
         if (named.contains(fileKey(path))) continue;
         if (!isInFolder(folder, path)) continue;
         if (!QFileInfo(path).isFile()) continue;
+        candidates.push_back(path);
+    }
+
+    QStringList beside = namedBesideTheirFolders(candidates);
+
+    QStringList gone;
+    for (const QString &path : candidates) {
+        if (beside.contains(fileKey(path))) continue;
         if (QFile::remove(path)) gone.push_back(path);
     }
 
     return gone;
+}
+
+QStringList
+TakesFile::namedBesideTheirFolders(const QStringList &paths)
+{
+    // What the session files beside each folder name, read once a folder
+    std::map<QString, QStringList> namedFor;
+
+    QStringList named;
+    for (const QString &path : paths) {
+
+        QString folder = takesFolderHolding(cleaned(path));
+        if (folder == "") continue;
+
+        QString folderKey = fileKey(folder);
+        auto known = namedFor.find(folderKey);
+        if (known == namedFor.end()) {
+
+            QString directory = directoryOf(folder);
+            QString name = folder.mid(folder.lastIndexOf('/') + 1);
+            QString stem = name.left(name.length() - takesSuffix.length());
+
+            QStringList keys;
+            QDir dir(directory == "" ? "." : directory);
+            for (const QString &file :
+                     dir.entryList({ "*.ton" }, QDir::Files, QDir::Name)) {
+                if (!file.startsWith(stem, nameCase)) continue;
+                QString session = cleaned(dir.filePath(file));
+                for (const Take &take : read(session).takes) {
+                    if (take.audioPath == "") continue;
+                    keys.push_back
+                        (fileKey(resolveAudioPath(session, take.audioPath)));
+                }
+            }
+
+            known = namedFor.emplace(folderKey, keys).first;
+        }
+
+        QString key = fileKey(path);
+        if (known->second.contains(key) && !named.contains(key)) {
+            named.push_back(key);
+        }
+    }
+
+    return named;
 }

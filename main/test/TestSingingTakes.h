@@ -21,6 +21,7 @@
 
 #include "../SingingTakes.h"
 #include "../TakeAudio.h"
+#include "../TakesFile.h"
 
 #include "data/fileio/FileSource.h"
 #include "data/fileio/WavFileReader.h"
@@ -66,6 +67,22 @@ class TestSingingTakes : public QObject
         QDir dir(m_dir.path());
         dir.mkpath("takes");
         return dir.filePath("takes");
+    }
+
+    // A session file naming these audio files for its takes, in plain XML,
+    // which the reading pass takes as well as bzip2
+    static bool writeSession(QString path, QStringList audioPaths) {
+        SingingTakes takes;
+        for (const QString &audio : audioPaths) {
+            takes.addTake();
+            takes.restoreTake(audio, Coverage());
+        }
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) return false;
+        QByteArray document = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                               "<sv>\n" + TakesFile::toXml(takes, path) +
+                               "</sv>\n").toUtf8();
+        return file.write(document) == document.size();
     }
 
     static frame_t framesIn(QString path) {
@@ -888,6 +905,68 @@ private slots:
         QVERIFY(!takes.getWrittenPaths().contains(first));
         QVERIFY(!takes.getSupersededPaths().contains(first));
         QVERIFY(takes.removeUnusedFiles().isEmpty());
+    }
+
+    // Nothing a save left unnamed goes while the file of a take is not
+    // there: the session was opened before the sync client had brought
+    // it, and if it never comes, the file the take had before is all there
+    // is of it
+    void obsolete_files_wait_for_a_missing_take_file() {
+        SingingTakes takes;
+        QString left = writeRecording(1000, 0.1f);
+        QString arriving = m_dir.filePath("take-arriving.wav");
+        takes.addTake("Take 1");
+        takes.restoreTake(arriving, Coverage());
+        takes.addTake("Take 2");
+        takes.sessionSaved(m_dir.filePath("waiting.ton"), { left });
+
+        QVERIFY(takes.removeObsoleteFiles().isEmpty());
+        QVERIFY2(QFileInfo::exists(left),
+                 "a file was deleted while a take's own file was missing");
+        QCOMPARE(takes.getObsoletePaths(), QStringList { left });
+
+        // Once it has come
+        QVERIFY(QFile::copy(writeRecording(1000, 0.2f), arriving));
+        QCOMPARE(takes.removeObsoleteFiles(), QStringList { left });
+        QVERIFY(!QFileInfo::exists(left));
+    }
+
+    // A copy of the session file beside its takes folder -- one the user
+    // made, or one a sync client made of a session changed on two machines
+    // at once -- names files in the same folder, and what it names stays
+    // when the session closes, though the session no longer names it
+    void what_a_copy_of_the_session_names_stays() {
+        QString home = m_dir.filePath("copied");
+        QString session = QDir::cleanPath(home + "/song.ton");
+        QString folder = TakesFile::takesFolder(session);
+        QVERIFY(QDir().mkpath(folder));
+        QString first = QDir::cleanPath(folder + "/take-1.wav");
+        QString second = QDir::cleanPath(folder + "/take-2.wav");
+        QVERIFY(QFile::copy(writeRecording(1000, 0.1f), first));
+        QVERIFY(QFile::copy(writeRecording(1000, 0.2f), second));
+
+        // Two saves of this run, each of which copied the take in
+        SingingTakes takes;
+        takes.addTake("Take 1");
+        takes.restoreTake(writeRecording(1000, 0.3f), Coverage());
+        takes.relocateTake(0, first);
+        takes.sessionSaved(session, {});
+        takes.relocateTake(0, second);
+        takes.sessionSaved(session, { first });
+        QVERIFY(writeSession(session, { second }));
+
+        QString copy = QDir::cleanPath(home + "/song-LAPTOP.ton");
+        QVERIFY(writeSession(copy, { first }));
+
+        QVERIFY(takes.unusedWrittenFiles().isEmpty());
+        QVERIFY(takes.removeUnusedFiles().isEmpty());
+        QVERIFY(takes.removeObsoleteFiles().isEmpty());
+        QVERIFY2(QFileInfo::exists(first),
+                 "a file a copy of the session names was deleted");
+
+        // Without the copy, it is the session's alone again
+        QVERIFY(QFile::remove(copy));
+        QCOMPARE(takes.unusedWrittenFiles(), QStringList { first });
     }
 
     // The question before recording over something: asked inside the

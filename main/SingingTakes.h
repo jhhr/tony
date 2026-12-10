@@ -274,17 +274,25 @@ public:
      * return those that really went.  For the close of a session, once
      * the user has saved it or not: what the takes refer to by then does
      * not matter, only what the session files on disk name.  A file a
-     * session file names again is kept.  One that cannot be deleted
-     * stays on the list; the session file lists it as well, and the next
-     * opening of it tries again (TakesFile::removeObsoleteFiles()).
+     * session file names again is kept, and so is one a copy of the
+     * session names (TakesFile::namedBesideTheirFolders()).  One that
+     * cannot be deleted stays on the list; the session file lists it as
+     * well, and the next opening of it tries again
+     * (TakesFile::removeObsoleteFiles()).
+     *
+     * Nothing goes while the file of a take is not there: the session
+     * was opened before a sync client had brought it, and the file the
+     * take had before may be all of it there will be.  The session file
+     * lists them, and an opening that finds every file there deletes them.
      */
     QStringList removeObsoleteFiles();
 
     /**
      * The files this run wrote that nothing refers to any more: every
      * one but the audio of a take -- any take, since a duplicate shares
-     * its file with the take it was made from -- and the ones a session
-     * file names.  Files the user brought are never in the list.
+     * its file with the take it was made from -- the ones a session file
+     * names, and the ones a copy of a session file names.  Files the
+     * user brought are never in the list.
      */
     QStringList unusedWrittenFiles() const;
 

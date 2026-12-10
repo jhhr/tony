@@ -146,14 +146,18 @@ public:
 
     /**
      * The audio files in the takes folder of sessionPath that a save of
-     * takes there leaves unnamed: those that the session file there
-     * names or lists as obsolete before the save, and those that takes
-     * knows it named (SingingTakes::getSessionNames()), that no take
-     * refers to now and that are there.  Only files that are ours to
-     * delete: listed as obsolete already, written by this run, or named
-     * as Tony names a take's file ("take-....wav"), so never one of the
-     * user's own that they put in the folder.  Nothing outside the
-     * folder, ever.
+     * takes there leaves unnamed: those that takes knows the session file
+     * there named (SingingTakes::getSessionNames()) and those the file
+     * lists as obsolete already, that no take refers to now and that are
+     * there.  Only files that are ours to delete: listed as obsolete
+     * already, written by this run, or named as Tony names a take's file
+     * ("take-....wav"), so never one of the user's own that they put in
+     * the folder.  Nothing outside the folder, ever.
+     *
+     * Not what the session file on disk names and this run never knew it
+     * to: that is another machine's recording, saved there while this run
+     * went on, or the takes of another session a Save As writes over.
+     * Left unnamed, they stay in the folder, where the user can find them.
      *
      * For a save, after copyTakeAudioInto() and before the session file
      * is written over.  Cleaned absolute paths.
@@ -170,9 +174,31 @@ public:
      * ends an app it has sent to the background, or a file could not be
      * deleted then -- on this machine or another one the folder is
      * synced with.  No undo of the session being opened can want them.
+     * Not a file that a copy of the session names
+     * (namedBesideTheirFolders()).
+     *
+     * Only for a session whose takes' files are all there: until then the
+     * sync client may still be bringing them, and one that never comes
+     * would leave its take with no audio at all.
      */
     static QStringList removeObsoleteFiles(QString sessionPath,
                                            const Takes &stored);
+
+    /**
+     * Those of paths that a session file beside their takes folder names
+     * for a take, by fileKey(): every `.ton` there whose name begins with
+     * the folder's own name before ".takes".  That is the session itself,
+     * as it is on disk now, and its copies, which name the same folder:
+     * one the user made ("My Song - Copy.ton") and the one a sync client
+     * makes of a session changed on two machines at once ("My
+     * Song-LAPTOP.ton").  Such a file is never ours to delete.
+     *
+     * Not every session file in the directory: each is read whole,
+     * unpacked, and a folder of songs may hold many, which a sync client
+     * may not even have brought down yet.  A path in no takes folder is
+     * never in the list.
+     */
+    static QStringList namedBesideTheirFolders(const QStringList &paths);
 
     /**
      * One string for one file, for telling whether two paths name the

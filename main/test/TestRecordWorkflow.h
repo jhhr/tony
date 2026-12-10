@@ -10727,7 +10727,8 @@ private slots:
     // app in the background so -- leaves the file the first save named in
     // the folder.  The session file lists it, and the next opening of it
     // deletes it, on any machine the folder is synced with; a file there
-    // that the session never named is left alone
+    // that the session never named is left alone.  Not while the file the
+    // session names has not come yet: it may never come
     void obsolete_files_go_when_the_session_is_next_opened() {
         FakeAudioIO::Config config;
         config.input = tone(highHz, 6.0);
@@ -10750,16 +10751,25 @@ private slots:
         QVERIFY(m_window->saveSessionFile(session));
         QString second = m_window->takes()->getAudioPath();
 
-        // What another machine has of it while this run is still going
+        // What another machine has of it while this run is still going:
+        // the session file, and of the take files only the one it had
         QString other = m_dir.filePath("other-machine");
         QString otherFolder = QDir(other).filePath("song.takes");
         QVERIFY(QDir().mkpath(otherFolder));
         QString otherSession = QDir(other).filePath("song.ton");
         QVERIFY(QFile::copy(session, otherSession));
-        for (const QString &name : wavsIn(folder)) {
-            QVERIFY(QFile::copy(QDir(folder).filePath(name),
-                                QDir(otherFolder).filePath(name)));
-        }
+        QVERIFY(QFile::copy(first, QDir(otherFolder).filePath(nameOf(first))));
+
+        reopenSession(otherSession);
+        if (QTest::currentTestFailed()) return;
+        QCOMPARE(dialogsMatching("without their audio").size(), 1);
+        QVERIFY2(wavsIn(otherFolder) == QStringList { nameOf(first) },
+                 "the file the take had before was deleted while the one "
+                 "the session names had not come yet");
+
+        // And then the rest
+        QVERIFY(QFile::copy(second,
+                            QDir(otherFolder).filePath(nameOf(second))));
         QVERIFY(QFile::copy(second, QDir(otherFolder)
                             .filePath("take-from-elsewhere.wav")));
         QStringList there { nameOf(first), nameOf(second),
@@ -10782,6 +10792,48 @@ private slots:
 
         // And this run's own folder lost it when its session closed
         QCOMPARE(wavsIn(folder), QStringList { nameOf(second) });
+    }
+
+    // A copy of the session file beside it -- one the user made, or the
+    // one a sync client makes of a session changed on two machines at
+    // once -- names the same takes folder.  What it names stays when the
+    // session closes, though the session no longer names it, and the copy
+    // opens with its audio
+    void a_copy_of_the_session_keeps_its_audio() {
+        FakeAudioIO::Config config;
+        config.input = tone(highHz, 6.0);
+        makeWindow(config);
+        openReference(writeWav(tone(lowHz, 4.0)));
+        if (QTest::currentTestFailed()) return;
+
+        take(600);
+        if (QTest::currentTestFailed()) return;
+        QString home = m_dir.filePath("copied");
+        QVERIFY(QDir().mkpath(home));
+        QString session = QDir(home).filePath("song.ton");
+        QString folder = TakesFile::takesFolder(session);
+        QVERIFY(m_window->doSaveSessionAs(session));
+        QString first = m_window->takes()->getAudioPath();
+        QString copy = QDir(home).filePath("song - Copy.ton");
+        QVERIFY(QFile::copy(session, copy));
+
+        m_window->seekTo(sv::sv_frame_t(2.0 * rate));
+        take(600);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->saveSessionFile(session));
+        QString second = m_window->takes()->getAudioPath();
+
+        m_window->doCloseSession();
+        QStringList both { nameOf(first), nameOf(second) };
+        both.sort();
+        QVERIFY2(wavsIn(folder) == both,
+                 qPrintable("left in the folder: " +
+                            wavsIn(folder).join(", ")));
+
+        reopenSession(copy);
+        if (QTest::currentTestFailed()) return;
+        QCOMPARE(m_window->takes()->getAudioPath(), first);
+        verifyTakeHasSound();
     }
 
     // Save As to another place copies the takes into the new session's

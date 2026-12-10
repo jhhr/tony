@@ -8134,27 +8134,6 @@ MainWindow::restoreTakes(QString sessionPath)
         m_takes->restoreTake(audioPath, coverage);
     }
 
-    // What the session file names is kept until a save of it names
-    // something else, and what it lists as obsolete -- left behind by a
-    // save whose session never closed, here or on a machine its folder
-    // is synced with -- goes now (spec 6.4)
-    QStringList named;
-    for (const SingingTakes::Take &take : m_takes->getTakes()) {
-        named.push_back(take.audioPath);
-    }
-    m_takes->setSessionNames(sessionPath, named);
-    QStringList gone = TakesFile::removeObsoleteFiles(sessionPath, stored);
-    if (!gone.isEmpty()) {
-        cerr << "MainWindow::restoreTakes: deleted " << gone.size()
-             << " take audio file(s) the session no longer names" << endl;
-    }
-
-    int active = m_takes->indexOf(stored.active);
-    if (active < 0 && m_takes->getTakeCount() > 0) active = 0;
-
-    cerr << "MainWindow::restoreTakes: " << m_takes->getTakeCount()
-         << " take(s) restored, active is \"" << stored.active << "\"" << endl;
-
     // The .ton moved without its folder: every take is silent, and the
     // user is told once, about the folder, rather than once per take
     // (spec 6.4).  Only the active take opens its audio, so this is also
@@ -8164,6 +8143,38 @@ MainWindow::restoreTakes(QString sessionPath)
         if (take.audioPath == "" || QFileInfo::exists(take.audioPath)) continue;
         missing.push_back(take.audioPath);
     }
+
+    // What the session file names is kept until a save of it names
+    // something else, and what it lists as obsolete -- left behind by a
+    // save whose session never closed, here or on a machine its folder
+    // is synced with -- goes now (spec 6.4).  Not while a file it names is
+    // missing: the sync client may have brought the .ton before the take
+    // file it names, and if that never comes, the file the take had
+    // before is all there is of it
+    QStringList named;
+    for (const SingingTakes::Take &take : m_takes->getTakes()) {
+        named.push_back(take.audioPath);
+    }
+    m_takes->setSessionNames(sessionPath, named);
+    if (!missing.isEmpty()) {
+        if (!stored.obsolete.isEmpty()) {
+            cerr << "MainWindow::restoreTakes: " << missing.size()
+                 << " take audio file(s) missing: what the session lists "
+                 << "as obsolete is kept" << endl;
+        }
+    } else {
+        QStringList gone = TakesFile::removeObsoleteFiles(sessionPath, stored);
+        if (!gone.isEmpty()) {
+            cerr << "MainWindow::restoreTakes: deleted " << gone.size()
+                 << " take audio file(s) the session no longer names" << endl;
+        }
+    }
+
+    int active = m_takes->indexOf(stored.active);
+    if (active < 0 && m_takes->getTakeCount() > 0) active = 0;
+
+    cerr << "MainWindow::restoreTakes: " << m_takes->getTakeCount()
+         << " take(s) restored, active is \"" << stored.active << "\"" << endl;
 
     if (active >= 0) {
         // The same path a switch uses: the take's audio under the take's
