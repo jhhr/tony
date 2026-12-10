@@ -10647,9 +10647,13 @@ private slots:
 
         QString path = m_window->takes()->getAudioPath();
         QVERIFY2(!TakesFile::isInFolder(folder, path), qPrintable(path));
-        QCOMPARE(QFileInfo(path).dir().canonicalPath(),
-                 QDir(sv::RecordDirectory::getRecordDirectory())
-                 .canonicalPath());
+        // Under the record directory, in the folder of whichever day it
+        // was written on
+        QVERIFY2(TakesFile::isInFolder
+                 (QDir(sv::RecordDirectory::getRecordContainerDirectory())
+                  .canonicalPath(),
+                  QFileInfo(path).canonicalFilePath()),
+                 qPrintable(path));
         verifyTakeHasSound();
         if (QTest::currentTestFailed()) return;
         QCOMPARE(wavsIn(folder), QStringList { nameOf(saved) });
