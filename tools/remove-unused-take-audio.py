@@ -36,7 +36,12 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-TAKE_FILE = re.compile(r'^take-.*\.wav$', re.IGNORECASE)
+# The names Tony gives: a take's file, and a session's takes folder.  Tony
+# tells names apart by their case everywhere but on Windows, as the system
+# there does not (TakesFile.cpp, nameCase)
+NAME_CASE = re.IGNORECASE if os.name == 'nt' else 0
+TAKE_FILE = re.compile(r'^take-.*\.wav$', NAME_CASE)
+TAKES_FOLDER = re.compile(r'^.+\.takes$', NAME_CASE)
 
 
 def key(path):
@@ -94,11 +99,11 @@ def main(folder):
                 path = os.path.join(directory, name)
                 sessions[key(path)] = path
         for name in subdirectories:
-            if name.lower().endswith('.takes'):
+            if TAKES_FOLDER.match(name):
                 folders.append(os.path.join(directory, name))
         # Nothing of ours is inside a takes folder but its files
         subdirectories[:] = [d for d in subdirectories
-                             if not d.lower().endswith('.takes')]
+                             if not TAKES_FOLDER.match(d)]
 
     # Whatever any session here names is kept, wherever it is: a session
     # may name the audio of another's folder
