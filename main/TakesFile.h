@@ -16,6 +16,7 @@
 #define TONY_TAKES_FILE_H
 
 #include <QString>
+#include <QStringList>
 
 #include <vector>
 
@@ -28,8 +29,9 @@ class QXmlStreamReader;
  * was analysed with (AnalysisSettings).
  *
  *     <takes active="Take 2">
- *       <take name="Take 1" audio="C:/songs/take-1.wav"/>
+ *       <take name="Take 1" audio="My Song.takes/take-1.wav"/>
  *       <take name="Take 2" audio=""/>
+ *       <obsolete audio="My Song.takes/take-0.wav"/>
  *     </takes>
  *
  * Everything else about a take -- its pitch, its notes and the coverage
@@ -37,7 +39,9 @@ class QXmlStreamReader;
  * named after the take (TakeLayers), and comes back with it.  This element
  * says which takes there are, which of them was on show, and where each
  * one's audio is; a take with no recording in it yet has an empty audio
- * path.
+ * path.  An <obsolete> names a file in the session's takes folder that the
+ * session named before and does not now: the next opening of the session
+ * deletes it, if it is still there (removeObsoleteFiles()).
  *
  * `SVFileReader` does not know the element and only warns about it, so it
  * is written inside the `<sv>` document and read by a pass of Tony's own
@@ -60,6 +64,9 @@ public:
 
         /// The file had a `<takes>` element at all
         bool found = false;
+
+        /// The files it names as obsolete, as written
+        QStringList obsolete;
     };
 
     /**
@@ -69,10 +76,12 @@ public:
      * sessionPath is the file being written: a take's audio inside that
      * session's own directory is named relative to it (spec 6.4), which
      * is what lets a song and its takes folder be moved together.  With
-     * no session path the paths are written as they are.
+     * no session path the paths are written as they are.  obsolete is
+     * what obsoleteAfterSave() gave for the save.
      */
     static QString toXml(const SingingTakes &takes,
                          QString sessionPath = "",
+                         const QStringList &obsolete = QStringList(),
                          QString indent = "  ");
 
     // --- Where a session's take audio lives (spec 6.4) ---
@@ -132,6 +141,71 @@ public:
      * files that are not there.
      */
     static QString copyTakeAudioInto(SingingTakes &takes, QString folder);
+
+    // --- What a session's takes folder holds (spec 6.4) ---
+
+    /**
+     * The audio files in the takes folder of sessionPath that a save of
+     * takes there leaves unnamed: those that takes knows the session file
+     * there named (SingingTakes::getSessionNames()) and those the file
+     * lists as obsolete already, that no take refers to now and that are
+     * there.  Only files that are ours to delete: listed as obsolete
+     * already, written by this run, or named as Tony names a take's file
+     * ("take-....wav"), so never one of the user's own that they put in
+     * the folder.  Nothing outside the folder, ever.
+     *
+     * Not what the session file on disk names and this run never knew it
+     * to: that is another machine's recording, saved there while this run
+     * went on, or the takes of another session a Save As writes over.
+     * Left unnamed, they stay in the folder, where the user can find them.
+     *
+     * For a save, after copyTakeAudioInto() and before the session file
+     * is written over.  Cleaned absolute paths.
+     */
+    static QStringList obsoleteAfterSave(const SingingTakes &takes,
+                                         QString sessionPath);
+
+    /**
+     * Delete what a session file read from sessionPath lists as obsolete,
+     * where that is in its takes folder and no take of it names it, and
+     * return what went.  For a session being opened: these are files a
+     * save of it left behind and the run that saved it did not get to
+     * delete -- it was ended without closing the session, as a phone
+     * ends an app it has sent to the background, or a file could not be
+     * deleted then -- on this machine or another one the folder is
+     * synced with.  No undo of the session being opened can want them.
+     * Not a file that a copy of the session names
+     * (namedBesideTheirFolders()).
+     *
+     * Only for a session whose takes' files are all there: until then the
+     * sync client may still be bringing them, and one that never comes
+     * would leave its take with no audio at all.
+     */
+    static QStringList removeObsoleteFiles(QString sessionPath,
+                                           const Takes &stored);
+
+    /**
+     * Those of paths that a session file beside their takes folder names
+     * for a take, by fileKey(): every `.ton` there whose name begins with
+     * the folder's own name before ".takes".  That is the session itself,
+     * as it is on disk now, and its copies, which name the same folder:
+     * one the user made ("My Song - Copy.ton") and the one a sync client
+     * makes of a session changed on two machines at once ("My
+     * Song-LAPTOP.ton").  Such a file is never ours to delete.
+     *
+     * Not every session file in the directory: each is read whole,
+     * unpacked, and a folder of songs may hold many, which a sync client
+     * may not even have brought down yet.  A path in no takes folder is
+     * never in the list.
+     */
+    static QStringList namedBesideTheirFolders(const QStringList &paths);
+
+    /**
+     * One string for one file, for telling whether two paths name the
+     * same one: cleaned, with forward slashes, and on Windows in lower
+     * case.
+     */
+    static QString fileKey(QString path);
 
     /**
      * Read the element from a session file: bzip2, as a `.ton` is, or

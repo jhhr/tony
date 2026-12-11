@@ -67,19 +67,27 @@ jobs:
           mingw-w64-x86_64-opusfile
           mingw-w64-x86_64-libmad
           mingw-w64-x86_64-portaudio
-          mingw-w64-x86_64-serd
-          mingw-w64-x86_64-sord
 
-    # MSYS2's mingw64 repository dropped these two in October 2026, as it
-    # has many other packages (ucrt64 still has them). Their last builds
-    # are still in the repository, and what they depend on is installed
-    # above: by URL
+    # MSYS2's mingw64 repository dropped rubberband and libid3tag in
+    # October 2026, and by December serd, sord, zix (which sord needs) and
+    # vamp-plugin-sdk (which rubberband needs), as it has many other
+    # packages (ucrt64 still has them). Their last builds are still in the
+    # repository, and what they depend on is installed above: by URL.
+    # pacman skips a package whose dependency it cannot find, and says
+    # nothing more than a warning: pacman -Q fails the step instead
     - name: dropped-packages
       shell: msys2 {0}
       run: |
         pacman -U --noconfirm --needed \
+          https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-vamp-plugin-sdk-2.10.0-4-any.pkg.tar.zst \
           https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-rubberband-3.3.0-2-any.pkg.tar.zst \
-          https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-libid3tag-0.16.4-1-any.pkg.tar.zst
+          https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-libid3tag-0.16.4-1-any.pkg.tar.zst \
+          https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-zix-0.8.0-1-any.pkg.tar.zst \
+          https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-serd-0.32.8-1-any.pkg.tar.zst \
+          https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-sord-0.16.22-1-any.pkg.tar.zst
+        pacman -Q mingw-w64-x86_64-vamp-plugin-sdk mingw-w64-x86_64-rubberband \
+          mingw-w64-x86_64-libid3tag mingw-w64-x86_64-zix \
+          mingw-w64-x86_64-serd mingw-w64-x86_64-sord
 
     # The libraries, about two thirds of the build, rarely change. A pull
     # request's run starts from its own last run's cache, or else from

@@ -28,8 +28,8 @@ of the SV libraries this leans on are in [architecture.md](architecture.md).
 | Analysis after a partial recording | Only the recorded range is analysed and merged in. |
 | Inactive takes | Their pitch, notes and coverage stay in pane 0 as hidden, dormant layers. **Only the active take has an audio model and an analyser** (an audio model costs a file handle, a peak cache and a place in the play source). Rejected: an analysis file per take. |
 | Showing two takes at once | Not supported. |
-| Where audio lives | `<session>.takes/` beside the `.ton`, relative paths in the file. So a session is opened and saved only by a path, never through a `content://` URI on Android, where it needs All files access ([port-android.md](port-android.md)). |
-| A device at another rate than the reference's (a phone at 48 kHz) | The recording is converted to the reference's rate before the splice (`SingingTakes::spliceRecording()`, `TakeAudio::resample()`, at the quality svcore loads files with), in a temporary folder beside the take's files: a take's file is always at the reference's rate, and the splice, the coverage and the events count the reference's frames. The raw recordings stay at the device's rate. Rejected: opening the device at 44.1 kHz ([recording.md](recording.md#a-device-at-another-rate)). |
+| Where audio lives | `<session>.takes/` beside the `.ton`, relative paths in the file, and nothing else there: a take's file is written in the record directory and copied in when a save names it ([below](#files-on-disk)). So a folder synced to other machines carries what the session needs, not every step undo keeps. A session is opened and saved only by a path, never through a `content://` URI on Android, where it needs All files access ([port-android.md](port-android.md)). |
+| A device at another rate than the reference's (a phone at 48 kHz) | The recording is converted to the reference's rate before the splice (`SingingTakes::spliceRecording()`, `TakeAudio::resample()`, at the quality svcore loads files with), in a temporary folder in the record directory: a take's file is always at the reference's rate, and the splice, the coverage and the events count the reference's frames. The raw recordings stay at the device's rate. Rejected: opening the device at 44.1 kHz ([recording.md](recording.md#a-device-at-another-rate)). |
 | The channels of a take's file | Those of its first recording, or one with one input chosen (Devices > Input Channel): then the take is made of that input alone. A recording into a stereo take with one input chosen goes into both of its channels, as a mono recording does ([recording.md](recording.md#input-channels)). A take plays centred, whatever its channels. |
 | Sessions from before takes | No migration: they open without their singing track, silently. |
 | Editing | One operation, Erase Singing in Selection, covers remove, trim and split. No hand-editing of singing pitch or notes exists, so replacing a range loses nothing the user made. |
@@ -325,8 +325,8 @@ from whenever its recording was started, for as long as it was left running).
 4. **The replacement** (`TakeReplacement`, `tony_core`): for each stretch, its span of
    the recording, from the frame before to the frame after, cut at the recording's ends
    (`RecordingAlignment::recordingSpan()`; `TakeAudio::extract()` would fill what lies
-   past them with silence), is written to a file of its own in a temporary folder beside
-   the take's files. It is **scaled to the take's level** by the RMS ratio over the
+   past them with silence), is written to a file of its own in a temporary folder in the
+   record directory. It is **scaled to the take's level** by the RMS ratio over the
    pieces that matched. Then it is spliced in as a recording is
    (`SingingTakes::spliceRecording()`, converted to the take's rate, 5 ms fades at each
    end). The fraction of a frame by which the span begins early is left off its front.
@@ -366,20 +366,73 @@ a real transmitter's recording yet ([manual-checklist.md](manual-checklist.md)).
 
 ## Files on disk
 
-`SingingTakes` tracks three sets: **superseded** paths (kept until the session closes, for
-undo), paths **this run wrote**, and paths a save has **protected**. `closeSession()`
-deletes only files this run wrote that no take refers to and no save protected. The
-superseded list can contain a file the user loaded; that is never ours to delete.
+**The takes folder holds what the saved `.ton` names, and nothing else.** Every file a
+take goes through — each recording, erase and Replace Take Audio, and the temporary
+folders on the way — is written in the record directory (`takeAudioDirectory()`), even
+once the session has a file. A save copies in what it names. A song's folder may be
+synced between machines (OneDrive on the desktop, a sync app on the phone), and a sync
+client fetches every file in the folder whatever Tony opens: a folder that kept every
+superseded file sent each one everywhere.
 
-- `takeAudioDirectory()` is the record directory until the session has a file, and
-  `<session>.takes/` from then on.
+`SingingTakes` tracks, besides the takes:
+
+- **superseded** paths (kept until the session closes, for undo);
+- paths **this run wrote**, copies a save made included;
+- for each session file this run opened or saved, **what it names now**
+  (`setSessionNames()`). A file one of them names is never deleted. A save of the same
+  file that names another lets the old one go;
+- **obsolete** paths: files in a session's takes folder that a save of it named before and
+  does not now (`TakesFile::obsoleteAfterSave()`, worked out before the file is written
+  over: what this run knows the file named, and what it lists as obsolete already). **Not
+  what the file on disk names that this run never knew of**: another machine's recording,
+  saved there while this run went on, or the takes of another session a Save As writes
+  over. Those stay in the folder, unnamed, where the user can find them.
+
+`closeSession()`, once the user has saved or not, deletes files this run wrote that no take
+refers to and no session file names, and then the obsolete ones that no session file
+names again, **whatever the takes refer to**: an undo past a save that was not saved is
+what was discarded, and the file on disk does not name it. Until the close an undo can go
+back to any of them. A session closed without a save deletes nothing in its folder.
+
+- **A copy of the session keeps what it names.** Before deleting anything in a takes
+  folder, at a close and at an opening, Tony reads the `.ton` files beside the folder whose
+  names begin with the session's (`TakesFile::namedBesideTheirFolders()`): the session as
+  it is on disk now, a copy the user made (`My Song - Copy.ton`), and the conflict copy a
+  sync client makes of a session saved on two machines at once (`My Song-LAPTOP.ton`). A
+  file any of them names stays. Not every `.ton` in the directory: each is read whole and
+  unpacked, a folder of songs may hold many, and a sync client that keeps files in the
+  cloud until they are opened would fetch every one. A copy under a name that does not
+  begin with the session's (`Backup of My Song.ton`) is not seen.
+- **Nothing goes while a take's file is missing.** A sync client can bring the `.ton`
+  before the take file it names; if that never comes, the file the take had before is all
+  there is of it. An opening that finds a file the `.ton` names missing deletes nothing
+  (`restoreTakes()`), and neither does a close while a take's file is missing
+  (`SingingTakes::removeObsoleteFiles()`). The `.ton` keeps the list, and the first
+  opening that finds every file there deletes them.
+
+- Only **ours** become obsolete: a file this run wrote, one a session file listed as
+  obsolete already, or one named `take-*.wav` (`nextAudioPath()` and its copies). A file
+  the user put in the folder and loaded as a singing track stays, and so, once a later run
+  records over it, does a copy a save made of a file the user loaded under its own name.
+  Nothing outside the folder, ever: an old session names its audio absolutely.
+- **A run that never closes its session** leaves the obsolete files of its saves behind:
+  a crash, or a phone, which ends an app it sent to the background (a save on suspend,
+  below) instead of closing it. Each save lists them in the `.ton` (`<obsolete>`), and
+  the next opening of the file, on any machine its folder is synced with, deletes those
+  that are still there, in its folder and named by no take of it
+  (`TakesFile::removeObsoleteFiles()`). Not "every file the `.ton` does not name": a sync
+  client can bring another machine's new take file before the `.ton` that names it, and
+  that file would look unused.
+- Files left in folders before this was so are removed once by
+  `tools/remove-unused-take-audio.py`, which lists them and asks.
 - **Every** save — not only the first and Save As — copies into the folder whatever takes
-  refer to outside it (`copyTakeAudioForSave()` → `TakesFile::copyTakeAudioInto()`),
-  because an undo after a save can point a take back at the record directory. Copied, not
-  moved: Windows will not move an open file. Never overwrites (`-2`, `-3`). If a copy fails
-  the copies made are removed and **the save is refused**.
-- Paths are **absolute in memory** (takes, undo commands, protect list) and relative only
-  in the file.
+  refer to outside it (`copyTakeAudioForSave()` → `TakesFile::copyTakeAudioInto()`). That
+  is the take changed since the last save, and one an undo or redo after a save pointed
+  back at the record directory. Copied, not moved: Windows will not move an open file.
+  Never overwrites (`-2`, `-3`). If a copy fails the copies made are removed and **the
+  save is refused**.
+- Paths are **absolute in memory** (takes, undo commands, session files' names) and
+  relative only in the file. Compare them with `TakesFile::fileKey()`.
 - `saveSessionFile()` first calls `waitForRangedAnalysis()` (polls; after 30 s it abandons
   the run rather than write two temporary models into the file).
 - A takes folder this run made and left empty is removed on close.
@@ -392,8 +445,12 @@ superseded list can contain a file the user loaded; that is never ours to delete
 <takes active="Take 2">
   <take name="Take 1" audio="My Song.takes/take-20260920-101500.wav"/>
   <take name="Take 2" audio=""/>
+  <obsolete audio="My Song.takes/take-20260919-201000.wav"/>
 </takes>
 ```
+
+Older builds read `<take>` and pass over `<obsolete>`: a session saved by one of them
+loses its list, and what was on it stays in the folder.
 
 `MainWindowBase::toXml()` writes the whole document in one call with no hook, so
 `MainWindow::toXml()` buffers it and inserts the element before `</sv>`. A take's waveform
@@ -410,7 +467,8 @@ base call so the queued `analyseRestoredSingingModel()` stands aside):
    carry no take's audio, older ones do — keep it.
 2. No `<takes>` element: an old session. Derived layers and take-named layers go too.
 3. Reserve names, add each take, read coverage from its strip, resolve its audio path
-   against the `.ton`'s directory.
+   against the `.ton`'s directory. Record what the file names, and delete what it lists
+   as obsolete, unless a file it names is missing ([above](#files-on-disk)).
 4. `activateTake()` — the same path a switch uses. **Nothing is analysed.**
 5. Missing audio is reported in **one** warning naming the folder. The take still shows
    pitch, notes and coverage. Recording into it is refused: the splice needs the file.
@@ -445,8 +503,10 @@ Things to know, none of which stops the feature being used. See also
 
 - A save during a ranged analysis longer than 30 s loses that range's analysis (Analyse
   Now brings it back).
-- An undo after a save followed by another save leaves the same audio in the takes folder
-  twice. Harmless.
+- **Two machines with one song open at once**: the close on one deletes what its saves
+  left unnamed, which the other's session may still name if it saves last. The sync
+  client's conflict copy of the `.ton` keeps what it names only if it is beside the folder
+  by the time of the close.
 - `commitData()` (crash/logout save to `~/.sv1`) goes through `saveSessionFile()`, so it
   copies the takes there **and points the running session's takes at the copies**. The
   next ordinary save brings them back.

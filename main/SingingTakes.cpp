@@ -15,6 +15,7 @@
 #include "SingingTakes.h"
 
 #include "TakeAudio.h"
+#include "TakesFile.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -48,7 +49,8 @@ SingingTakes::clear()
     m_reserved.clear();
     m_superseded.clear();
     m_written.clear();
-    m_protected.clear();
+    m_sessionNames.clear();
+    m_obsolete.clear();
 }
 
 const SingingTakes::Take *
@@ -256,10 +258,111 @@ SingingTakes::relocateTake(int index, QString path)
     if (!m_written.contains(path)) m_written.push_back(path);
 }
 
-void
-SingingTakes::protectPath(QString path)
+namespace {
+
+bool containsFile(const QStringList &paths, QString path)
 {
-    if (path != "" && !m_protected.contains(path)) m_protected.push_back(path);
+    QString key = TakesFile::fileKey(path);
+    for (const QString &p : paths) {
+        if (TakesFile::fileKey(p) == key) return true;
+    }
+    return false;
+}
+
+void removeFile(QStringList &paths, QString path)
+{
+    QString key = TakesFile::fileKey(path);
+    paths.erase(std::remove_if(paths.begin(), paths.end(),
+                               [&](const QString &p) {
+                                   return TakesFile::fileKey(p) == key;
+                               }),
+                paths.end());
+}
+
+}
+
+void
+SingingTakes::setSessionNames(QString sessionPath, QStringList audioPaths)
+{
+    if (sessionPath == "") return;
+
+    QStringList named;
+    for (const QString &path : audioPaths) {
+        if (path != "" && !containsFile(named, path)) named.push_back(path);
+    }
+
+    // A file the session file names again -- after an undo past a save,
+    // say -- is not to be deleted any more
+    for (const QString &path : named) removeFile(m_obsolete, path);
+
+    m_sessionNames[TakesFile::fileKey(sessionPath)] = named;
+}
+
+QStringList
+SingingTakes::getSessionNames(QString sessionPath) const
+{
+    auto i = m_sessionNames.find(TakesFile::fileKey(sessionPath));
+    return i == m_sessionNames.end() ? QStringList() : i->second;
+}
+
+bool
+SingingTakes::isNamedBySession(QString path) const
+{
+    if (path == "") return false;
+    for (const auto &named : m_sessionNames) {
+        if (containsFile(named.second, path)) return true;
+    }
+    return false;
+}
+
+void
+SingingTakes::sessionSaved(QString sessionPath, QStringList obsolete)
+{
+    QStringList named;
+    for (const Take &take : m_takes) named.push_back(take.audioPath);
+
+    for (const QString &path : obsolete) {
+        if (path != "" && !containsFile(m_obsolete, path)) {
+            m_obsolete.push_back(path);
+        }
+    }
+
+    setSessionNames(sessionPath, named);
+}
+
+QStringList
+SingingTakes::removeObsoleteFiles()
+{
+    // A take whose file is not there -- the session was opened before the
+    // sync client had brought it -- may have nothing else left if it never
+    // comes: the files stay until an opening finds them all there
+    for (const Take &take : m_takes) {
+        if (take.audioPath != "" && !QFile::exists(take.audioPath)) {
+            return {};
+        }
+    }
+
+    QStringList beside = TakesFile::namedBesideTheirFolders(m_obsolete);
+
+    QStringList gone, left;
+    for (const QString &path : m_obsolete) {
+        if (isNamedBySession(path)) continue;
+        if (beside.contains(TakesFile::fileKey(path))) continue;
+        if (QFile::remove(path)) {
+            gone.push_back(path);
+        } else if (QFile::exists(path)) {
+            left.push_back(path);
+        }
+    }
+
+    // A file this run wrote and has now deleted is not to be deleted again
+    for (const QString &path : gone) {
+        removeFile(m_written, path);
+        removeFile(m_superseded, path);
+    }
+
+    m_obsolete = left;
+    return gone;
 }
 
 QStringList
@@ -273,10 +376,20 @@ SingingTakes::unusedWrittenFiles() const
     QStringList unused;
     for (const QString &path : m_written) {
         if (inUse.contains(path)) continue;
-        if (m_protected.contains(path)) continue;
+        if (isNamedBySession(path)) continue;
         if (unused.contains(path)) continue;
         unused.push_back(path);
     }
+
+    // A copy a save made in a takes folder may be named by a copy of the
+    // session file there, which this run knows nothing of
+    QStringList beside = TakesFile::namedBesideTheirFolders(unused);
+    unused.erase(std::remove_if(unused.begin(), unused.end(),
+                                [&](const QString &path) {
+                                    return beside.contains
+                                        (TakesFile::fileKey(path));
+                                }),
+                 unused.end());
     return unused;
 }
 
@@ -300,7 +413,7 @@ bool
 SingingTakes::discardWritten(QString path)
 {
     if (path == "" || !m_written.contains(path)) return false;
-    if (m_protected.contains(path)) return false;
+    if (isNamedBySession(path)) return false;
     for (const Take &take : m_takes) {
         if (take.audioPath == path) return false;
     }
