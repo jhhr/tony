@@ -1532,25 +1532,25 @@ MainWindow::setupTransposeMenu(QMenu *takesMenu)
 
     m_transposeUpAction = add
         (tr("&Up a Semitone"),
-         tr("Play the music a semitone higher for this take, and show the pitch to follow as high"),
+         tr("Transpose the music, and the pitch to follow, up a semitone for this take"),
          &MainWindow::transposeUp);
     m_transposeDownAction = add
         (tr("&Down a Semitone"),
-         tr("Play the music a semitone lower for this take, and show the pitch to follow as low"),
+         tr("Transpose the music, and the pitch to follow, down a semitone for this take"),
          &MainWindow::transposeDown);
     menu->addSeparator();
     m_transposeUpOctaveAction = add
         (tr("Up an &Octave"),
-         tr("Play the music an octave higher for this take, and show the pitch to follow as high"),
+         tr("Transpose the music, and the pitch to follow, up an octave for this take"),
          &MainWindow::transposeUpOctave);
     m_transposeDownOctaveAction = add
         (tr("Down an O&ctave"),
-         tr("Play the music an octave lower for this take, and show the pitch to follow as low"),
+         tr("Transpose the music, and the pitch to follow, down an octave for this take"),
          &MainWindow::transposeDownOctave);
     menu->addSeparator();
     m_transposeToOriginalAction = add
         (tr("Original &Key"),
-         tr("Play the music as it is for this take"),
+         tr("Play the music in its own key for this take"),
          &MainWindow::transposeToOriginal);
 
     // The first two are in the toolbar as well, which shows this text
@@ -2185,6 +2185,27 @@ MainWindow::openAudioIO()
 }
 #endif
 
+namespace {
+
+// The space between two groups of a toolbar's buttons: most wide where
+// there is room, closing to least before the toolbar has to put buttons
+// away behind the one at its end
+class ToolBarGap : public QWidget
+{
+public:
+    ToolBarGap(int most, int least) : m_most(most), m_least(least) {
+        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+    }
+    QSize sizeHint() const override { return QSize(m_most, 0); }
+    QSize minimumSizeHint() const override { return QSize(m_least, 0); }
+
+private:
+    int m_most;
+    int m_least;
+};
+
+}
+
 void
 MainWindow::setupToolbars()
 {
@@ -2429,6 +2450,12 @@ MainWindow::setupToolbars()
     addToolBar(Qt::BottomToolBarArea, toolbar);
     m_showAndPlayToolBar = toolbar;
 
+    // Between the groups of buttons
+    auto addGap = [&]() {
+        toolbar->addWidget(new ToolBarGap(m_viewManager->scalePixelSize(30),
+                                          m_viewManager->scalePixelSize(6)));
+    };
+
     // "Reference:" label before the reference-track button group
     {
         QLabel *refLabel = new QLabel(tr(" Reference:"));
@@ -2463,9 +2490,7 @@ MainWindow::setupToolbars()
     toolbar->addWidget(m_audioLPW);
 
     // Pitch (f0)
-    QLabel *spacer = new QLabel; // blank
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     m_showPitch = toolbar->addAction(il.load("values"), tr("Show Pitch Track"));
     m_showPitch->setCheckable(true);
@@ -2486,9 +2511,7 @@ MainWindow::setupToolbars()
     }
 
     // Notes
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     m_showNotes = toolbar->addAction(il.load("notes"), tr("Show Notes"));
     m_showNotes->setCheckable(true);
@@ -2509,9 +2532,7 @@ MainWindow::setupToolbars()
     }
 
     // Singing track pitch track — preceded by a "Singing:" section label
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     {
         QLabel *singLabel = new QLabel(tr("Singing:"));
@@ -2539,7 +2560,7 @@ MainWindow::setupToolbars()
     m_showSingingPitch->setEnabled(false);
 
     // Singing track notes
-    spacer = new QLabel;
+    QLabel *spacer = new QLabel; // blank
     spacer->setFixedWidth(m_viewManager->scalePixelSize(10));
     toolbar->addWidget(spacer);
 
@@ -2569,9 +2590,7 @@ MainWindow::setupToolbars()
 
     // Play reference track while recording — lets the singer hear the
     // reference audio through headphones to time their performance.
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     {
         QLabel *recLabel = new QLabel(tr("While recording:"));
@@ -2664,9 +2683,7 @@ MainWindow::setupToolbars()
 
     // The alternate pitch track: the reference pitch an octave or more
     // up or down, for the singer to follow in place of the reference.
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     {
         QLabel *followLabel = new QLabel(tr("Follow:"));
@@ -2702,9 +2719,7 @@ MainWindow::setupToolbars()
 
     // The music, and the pitch to follow with it, a few semitones up or
     // down: the take's transposition
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     {
         QLabel *transposeLabel = new QLabel(tr("Transpose:"));
@@ -2716,20 +2731,35 @@ MainWindow::setupToolbars()
     }
 
     toolbar->addAction(m_transposeDownAction);
-    m_transpositionLabel = new QLabel(SingingTakes::transpositionText(0));
+    m_transpositionLabel = new QLabel;
     m_transpositionLabel->setAlignment(Qt::AlignCenter);
-    // Wide enough for any, so that the buttons stay under the pointer
-    m_transpositionLabel->setMinimumWidth
-        (m_transpositionLabel->fontMetrics().horizontalAdvance
-         (SingingTakes::transpositionText(SingingTakes::minTransposition)));
+    m_transpositionLabel->setToolTip
+        (tr("How many semitones the music is transposed for this take"));
+    // As wide as the widest, so that the buttons stay under the pointer.
+    // By the label's own hint, which is wider than the text's advance
+    int widest = 0;
+    for (int semitones = SingingTakes::minTransposition;
+         semitones <= SingingTakes::maxTransposition; ++semitones) {
+        m_transpositionLabel->setText
+            (SingingTakes::transpositionText(semitones));
+        widest = std::max(widest, m_transpositionLabel->sizeHint().width());
+    }
+    m_transpositionLabel->setFixedWidth(widest);
+    m_transpositionLabel->setText(SingingTakes::transpositionText(0));
     toolbar->addWidget(m_transpositionLabel);
     toolbar->addAction(m_transposeUpAction);
 
+    // A button that shows text is only as tall as the text. As tall as
+    // those with icons, for a finger on the compact layout's panel
+    for (QAction *action: { m_transposeDownAction, m_transposeUpAction }) {
+        if (QWidget *button = toolbar->widgetForAction(action)) {
+            button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+        }
+    }
+
     // Background music section: an additional audio track that plays
     // alongside the reference track but is never analysed.
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     {
         QLabel *bgLabel = new QLabel(tr("Background:"));
@@ -2759,9 +2789,7 @@ MainWindow::setupToolbars()
     toolbar->addWidget(m_bgMusicLPW);
 
     // Spectrogram
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     if (!m_withSpectrogram)
     {

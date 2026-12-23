@@ -446,6 +446,8 @@ public:
     QAction *transposeUpOctaveAction() { return m_transposeUpOctaveAction; }
     QAction *transposeDownOctaveAction() { return m_transposeDownOctaveAction; }
     QAction *transposeToOriginalAction() { return m_transposeToOriginalAction; }
+    QMenu *transposeMenu() { return m_transposeMenu; }
+    QLabel *transpositionLabel() { return m_transpositionLabel; }
     QString transpositionShown() { return m_transpositionLabel->text(); }
 
     // The timed lyrics, and the four menu actions that act on them

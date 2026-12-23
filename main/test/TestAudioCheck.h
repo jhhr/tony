@@ -1892,6 +1892,21 @@ private slots:
         QCOMPARE(int(LatencyCheck::punchInsFor
                      (plan.layout, plan.punchIns, plan.eventsEach).size()), 4);
 
+        // The check's own song is in its own key throughout, between its
+        // takes as well as during them
+        int transposable = 0;
+        QObject guard;
+        for (QAction *action : { m_window->transposeMenu()->menuAction(),
+                                 m_window->transposeUpAction(),
+                                 m_window->transposeDownAction() }) {
+            connect(action, &QAction::enabledChanged,
+                    &guard, [this, &transposable](bool on) {
+                        if (on && m_window->audioCheck()->isRunning()) {
+                            ++transposable;
+                        }
+                    });
+        }
+
         dialog->setPlan(shortPlan());
         m_window->discardModifications();
         dialog->startCheck();
@@ -1947,6 +1962,10 @@ private slots:
         QVERIFY(driverMenusEnabled());
         QVERIFY(m_window->previousOutputAction()->isEnabled());
         QVERIFY(voiceThresholdMenuEnabled());
+        QCOMPARE(transposable, 0);
+        QVERIFY(m_window->transposeMenu()->menuAction()->isEnabled());
+        QVERIFY(m_window->transposeUpAction()->isEnabled());
+        QVERIFY(m_window->transpositionLabel()->isEnabled());
 
         // 12411 frames measured, 12288 reported, at 44.1 kHz
         QVERIFY2(m_result.calibrationUsable(), describe(m_result).constData());

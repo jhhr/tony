@@ -60,6 +60,8 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QLabel>
+#include <QLayout>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -69,6 +71,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 
 #include <cmath>
 #include <functional>
@@ -1484,6 +1487,10 @@ private slots:
                  "the take combo can be used during a take");
         QVERIFY2(takeItemsEnabled() == 0,
                  "items of the Takes menu can be used during a take");
+        QVERIFY2(!m_window->transposeUpAction()->isEnabled() &&
+                 !m_window->transposeDownAction()->isEnabled() &&
+                 !m_window->transpositionLabel()->isEnabled(),
+                 "the toolbar's Transpose is not grey during a take");
         m_window->selectRange(0, frames(0.3));
         QVERIFY(!erase->isEnabled());
         QVERIFY(!select->isEnabled());
@@ -1505,6 +1512,10 @@ private slots:
         QVERIFY(select->isEnabled());
         QVERIFY(m_window->takeCombo()->isEnabled());
         QVERIFY(takeItemsEnabled() > 0);
+        QVERIFY(m_window->transposeMenu()->menuAction()->isEnabled());
+        QVERIFY(m_window->transposeUpAction()->isEnabled());
+        QVERIFY(m_window->transposeDownAction()->isEnabled());
+        QVERIFY(m_window->transpositionLabel()->isEnabled());
 
         // No selection, nothing to erase
         m_window->clearSelections();
@@ -1946,6 +1957,105 @@ private slots:
         stopTake();
         if (QTest::currentTestFailed()) return;
         QVERIFY(countAbove(grabPane(), 0, image.width(), isFaded) > 0);
+    }
+
+    // The toolbar's Transpose group: its buttons show their signs, and
+    // stay under the pointer whatever the value between them
+    void transpose_buttons_stay_put() {
+        makeWindow(FakeAudioIO::Config());
+        if (QTest::currentTestFailed()) return;
+        openReference(writeWav(tone(lowHz, 1.0)));
+        if (QTest::currentTestFailed()) return;
+
+        QToolBar *bar = m_window->findChild<QToolBar *>("Show and Play");
+        QVERIFY(bar);
+        // Wide enough for all of it
+        m_window->resize(m_window->width() - bar->width() +
+                         bar->sizeHint().width(), m_window->height());
+        QCoreApplication::processEvents();
+
+        auto down = qobject_cast<QToolButton *>
+            (bar->widgetForAction(m_window->transposeDownAction()));
+        auto up = qobject_cast<QToolButton *>
+            (bar->widgetForAction(m_window->transposeUpAction()));
+        QLabel *value = m_window->transpositionLabel();
+        QVERIFY(down && up);
+        QVERIFY(down->isVisible() && up->isVisible() && value->isVisible());
+        QCOMPARE(down->text(), QString(QChar(0x2212)));
+        QCOMPARE(up->text(), QString("+"));
+
+        auto places = [&]() {
+            QList<QRect> places;
+            for (QAction *action : bar->actions()) {
+                places.push_back(bar->widgetForAction(action)->geometry());
+            }
+            return places;
+        };
+        const QList<QRect> before = places();
+        QCOMPARE(m_window->transpositionShown(), QString("0"));
+
+        m_window->transposeDownOctaveAction()->trigger();
+        for (int semitones = -12; semitones <= 12; ++semitones) {
+            const QString text = SingingTakes::transpositionText(semitones);
+            QCOMPARE(m_window->transpositionShown(), text);
+            QVERIFY2(value->sizeHint().width() <= value->width(),
+                     qPrintable(QString("%1 needs %2 pixels and has %3")
+                                .arg(text).arg(value->sizeHint().width())
+                                .arg(value->width())));
+            QCoreApplication::processEvents();
+            QVERIFY2(places() == before,
+                     qPrintable("the toolbar's buttons moved at " + text));
+            m_window->transposeUpAction()->trigger();
+        }
+    }
+
+    // The Transpose group puts nothing away that was on the toolbar
+    // before it: at the width that held the other groups at their usual
+    // distance, they come closer together to make room for it
+    void transpose_group_puts_nothing_off_the_toolbar() {
+        makeWindow(FakeAudioIO::Config());
+        if (QTest::currentTestFailed()) return;
+
+        QToolBar *bar = m_window->findChild<QToolBar *>("Show and Play");
+        QVERIFY(bar);
+        const QList<QAction *> actions = bar->actions();
+        const int down = actions.indexOf(m_window->transposeDownAction());
+        QVERIFY(down >= 2);
+        QCOMPARE(actions.indexOf(m_window->transposeUpAction()), down + 2);
+
+        // The gap, the label, the two buttons and the value
+        int group = 0;
+        for (int i = down - 2; i <= down + 2; ++i) {
+            group += bar->widgetForAction(actions[i])->sizeHint().width() +
+                bar->layout()->spacing();
+        }
+        const int besides = m_window->width() - bar->width();
+        const int whole = bar->sizeHint().width();
+
+        auto hidden = [&]() {
+            int n = 0;
+            for (QAction *action : actions) {
+                if (!bar->widgetForAction(action)->isVisible()) ++n;
+            }
+            return n;
+        };
+        QWidget *gap = bar->widgetForAction(actions[down - 2]);
+
+        m_window->resize(besides + whole - group, m_window->height());
+        QCoreApplication::processEvents();
+        QCOMPARE(bar->width(), whole - group);
+        QVERIFY2(hidden() == 0,
+                 qPrintable(QString("%1 items of the toolbar are put away "
+                                    "at %2 pixels, where it held all but the "
+                                    "Transpose group's %3")
+                            .arg(hidden()).arg(bar->width()).arg(group)));
+        QVERIFY(gap->width() > 0 && gap->width() < gap->sizeHint().width());
+
+        // With room for all of it, the usual distance
+        m_window->resize(besides + whole, m_window->height());
+        QCoreApplication::processEvents();
+        QCOMPARE(hidden(), 0);
+        QCOMPARE(gap->width(), gap->sizeHint().width());
     }
 
     // Checklist: pre-roll less than 3 s from the start of the song: a
