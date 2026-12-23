@@ -1117,6 +1117,69 @@ class TestRecordWorkflow : public QObject
         return hz * std::pow(2.0, semitones / 12.0);
     }
 
+    // A low note and then a high one, with a silence between them: the
+    // high one begins "first" seconds in. A note that begins out of
+    // silence says when it was heard to within 3 ms, a few semitones off;
+    // the bare step of melody(), which the shifter blurs, to within 10
+    static std::vector<float> partedNotes(double first, double then) {
+        auto notes = tone(lowHz, first - 0.1);
+        notes.resize(size_t(first * rate), 0.f);
+        auto high = tone(highHz, then);
+        notes.insert(notes.end(), high.begin(), high.end());
+        return notes;
+    }
+
+    // The take's audio, from the start of the song on
+    std::vector<float> takeSound() {
+        auto wave = takeAudio();
+        if (!wave) return {};
+        auto data = wave->getData(0, 0, wave->getFrameCount());
+        return std::vector<float>(data.begin(), data.end());
+    }
+
+    // Where the note begins that is to begin about "around": where the
+    // level over 10 ms first passes half of its highest there, or -1 for
+    // silence. The search starts in the silence before the note
+    static sv::sv_frame_t noteStart(const std::vector<float> &data,
+                                    double around) {
+        const size_t window = size_t(0.01 * rate);
+        const size_t from = size_t((around - 0.05) * rate);
+        const size_t to = size_t((around + 0.1) * rate);
+        if (to + window > data.size()) return -1;
+        std::vector<double> levels;
+        for (size_t at = from; at < to; at += 16) {
+            double sum = 0.0;
+            for (size_t i = 0; i < window; ++i) {
+                sum += double(data[at + i]) * data[at + i];
+            }
+            levels.push_back(std::sqrt(sum / double(window)));
+        }
+        const double highest = *std::max_element(levels.begin(), levels.end());
+        if (highest < 0.05) return -1;
+        size_t i = 0;
+        while (levels[i] < highest / 2) ++i;
+        return sv::sv_frame_t(from + 16 * i + window / 2);
+    }
+
+    // What is loudest from 50 Hz to 1000 in 0.15 s of data: of a sawtooth
+    // its own pitch, whichever octave that is in. 0 past the end of data
+    static double loudestHz(const std::vector<float> &data, double from) {
+        const size_t start = size_t(from * rate), n = size_t(0.15 * rate);
+        double loudest = 0.0, level = 0.0;
+        auto tryHz = [&](double hz) {
+            double here = amplitudeAt(data, start, n, hz);
+            if (here > level) { level = here; loudest = hz; }
+        };
+        double step = rate / double(2 * n);
+        for (double hz = 50.0; hz < 1000.0; hz += step) tryHz(hz);
+        for (; step > 0.01; step /= 2) {
+            const double around = loudest;
+            tryHz(around - step);
+            tryHz(around + step);
+        }
+        return loudest;
+    }
+
     // The follow track is the reference's, note for note, that many
     // semitones from it
     bool followTrackIsAt(int semitones) {
@@ -11441,7 +11504,13 @@ private slots:
 
     // The microphone hears the music and nothing else, so what a take
     // holds is what was played: at the transposed pitch, and at the time
-    // the reference has it, which is where a singer in time would be
+    // the reference has it, which is where a singer in time would be.
+    //
+    // Asked of the take's audio, not of its pitch track: pYIN takes a
+    // steady tone that repeats exactly, at a period that is no whole
+    // number of samples, for one some octaves lower (247.5 Hz for 61.9),
+    // and a transposed test tone is such a tone. So is one made at that
+    // pitch with nothing above 20 kHz, which no shifter has touched
     void transposed_music_keeps_its_time_in_a_take() {
         FakeAudioIO::Config config;
         config.playbackLatency = 2 * 4096;
@@ -11449,9 +11518,9 @@ private slots:
         config.inputDelay = 3 * 4096;
         config.loopback = true;
         makeWindow(config, true, false);
-        m_window->analyser()->setPlainAnalysis(true);
         m_window->setPlayReferenceWhileRecording(true);
-        openReference(writeWav(melody(0.75)));
+        const auto reference = partedNotes(0.75, 0.75);
+        openReference(writeWav(reference));
         if (QTest::currentTestFailed()) return;
 
         for (int i = 0; i < 2; ++i) m_window->transposeUpAction()->trigger();
@@ -11463,27 +11532,112 @@ private slots:
         QCOMPARE(m_window->takes()->getTakeCount(), 1);
         QCOMPARE(m_window->takes()->getTransposition(), 2);
 
-        auto sung = pitchEvents(m_window->analyser2());
-        auto low = eventsBetween(sung, sv::sv_frame_t(0.2 * rate),
-                                 sv::sv_frame_t(0.6 * rate));
-        double off = TestSignals::centsBetween(medianHz(low),
-                                               transposed(lowHz, 2));
-        QVERIFY2(std::fabs(off) < 10.0,
-                 qPrintable(QString("the music was %1 Hz, %2 cents off")
-                            .arg(medianHz(low)).arg(off)));
-
-        sv::sv_frame_t refStep = stepFrame(pitchEvents(m_window->analyser()));
-        sv::sv_frame_t heardStep = -1;
-        double mid = transposed(std::sqrt(lowHz * highHz), 2);
-        for (const auto &e : sung) {
-            if (e.getValue() > mid) { heardStep = e.getFrame(); break; }
+        QVERIFY(takeAudio());
+        QTRY_VERIFY(takeAudio()->isReady());
+        const auto sound = takeSound();
+        for (double at : { 0.3, 1.0 }) {
+            double was = loudestHz(reference, at);
+            double heardAs = loudestHz(sound, at);
+            double off = TestSignals::centsBetween(heardAs, transposed(was, 2));
+            QVERIFY2(std::fabs(off) < 10.0,
+                     qPrintable(QString("the music was %1 Hz %2 s in, %3 "
+                                        "cents off (%4 in the reference)")
+                                .arg(heardAs).arg(at).arg(off).arg(was)));
         }
-        QVERIFY(refStep > 0);
-        QVERIFY(heardStep > 0);
-        QVERIFY2(std::llabs(heardStep - refStep) <= 2 * hop,
-                 qPrintable(QString("the step was heard at %1, and is at %2 "
-                                    "in the reference")
-                            .arg(heardStep).arg(refStep)));
+
+        // Within a hop, as two are a block of the device's
+        sv::sv_frame_t want = noteStart(reference, 0.75);
+        sv::sv_frame_t began = noteStart(sound, 0.75);
+        QVERIFY(std::llabs(want - sv::sv_frame_t(0.75 * rate)) <= hop);
+        QVERIFY(began > 0);
+        QVERIFY2(std::llabs(began - want) <= hop,
+                 qPrintable(QString("the high note was heard at %1, and is "
+                                    "at %2 in the reference")
+                            .arg(began).arg(want)));
+    }
+
+    // A take into a selection, with a pre-roll, at the song's own key and
+    // at another: both start and end where the selection does, and both
+    // have the music where it is in the song. The music is picked up in
+    // the middle here, where the test above has it from the start
+    void transposed_take_into_a_selection_is_placed_as_any_other() {
+        const double leadIn = 0.4, P = 0.8, E = 1.5, onset = 1.1;
+        FakeAudioIO::Config config;
+        config.playbackLatency = 2 * 4096;
+        config.recordLatency = 4096;
+        config.inputDelay = 3 * 4096;
+        config.loopback = true;
+        makeWindow(config, true, false);
+        m_window->setPlayReferenceWhileRecording(true);
+        m_window->setRecordIntoSelection(true);
+        setPreRollSeconds(leadIn);
+        m_window->setPreRoll(true);
+        openReference(writeWav(partedNotes(onset, 1.2)));
+        if (QTest::currentTestFailed()) return;
+        const Coverage::Range selection(sv::sv_frame_t(P * rate),
+                                        sv::sv_frame_t(E * rate));
+        m_window->selectRange(selection.start, selection.end);
+
+        struct Heard {
+            sv::sv_frame_t first = -1, last = -1, noteAt = -1;
+            double lowNote = 0.0, highNote = 0.0;
+        };
+        auto takeAt = [&](int semitones, Heard &heard) {
+            startTake();
+            if (QTest::currentTestFailed()) return;
+            QCOMPARE(m_window->takePreRoll(), sv::sv_frame_t(leadIn * rate));
+            QTRY_VERIFY_WITH_TIMEOUT
+                (!m_window->recordTarget()->isRecording(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(analysed(m_window->analyser2()), 30000);
+            QCOMPARE(m_window->takes()->getTransposition(), semitones);
+
+            auto ranges = m_window->takes()->getCoverage().getRanges();
+            QCOMPARE(int(ranges.size()), 1);
+            QCOMPARE(ranges[0], selection);
+            auto wave = takeAudio();
+            QVERIFY(wave);
+            QTRY_VERIFY(wave->isReady());
+            QCOMPARE(wave->getFrameCount(), selection.end);
+
+            soundInTake(0, selection.end, heard.first, heard.last);
+            const auto sound = takeSound();
+            heard.noteAt = noteStart(sound, onset);
+            heard.lowNote = loudestHz(sound, P + 0.01);
+            heard.highNote = loudestHz(sound, onset + 0.1);
+        };
+
+        Heard plain, moved;
+        takeAt(0, plain);
+        if (QTest::currentTestFailed()) return;
+        m_window->doNewEmptyTake();
+        for (int i = 0; i < 3; ++i) m_window->transposeDownAction()->trigger();
+        takeAt(-3, moved);
+        if (QTest::currentTestFailed()) return;
+
+        // What the take at 0 is compared with, for it to mean anything
+        QVERIFY(std::llabs(plain.noteAt - sv::sv_frame_t(onset * rate)) <= hop);
+        QVERIFY(plain.first >= selection.start);
+        QVERIFY(plain.last >= selection.end - hop);
+
+        QString detail = QString("sound over [%1,%2] and the high note at %3 "
+                                 "at 0; over [%4,%5] and at %6 at -3")
+            .arg(plain.first).arg(plain.last).arg(plain.noteAt)
+            .arg(moved.first).arg(moved.last).arg(moved.noteAt);
+        QVERIFY2(std::llabs(moved.first - plain.first) <= hop &&
+                 std::llabs(moved.last - plain.last) <= hop &&
+                 std::llabs(moved.noteAt - plain.noteAt) <= hop,
+                 qPrintable(detail));
+
+        double lowOff = TestSignals::centsBetween
+            (moved.lowNote, transposed(plain.lowNote, -3));
+        double highOff = TestSignals::centsBetween
+            (moved.highNote, transposed(plain.highNote, -3));
+        QVERIFY2(std::fabs(lowOff) < 10.0 && std::fabs(highOff) < 10.0,
+                 qPrintable(QString("the notes were %1 and %2 Hz at 0, and "
+                                    "%3 and %4 at -3: %5 and %6 cents off")
+                            .arg(plain.lowNote).arg(plain.highNote)
+                            .arg(moved.lowNote).arg(moved.highNote)
+                            .arg(lowOff).arg(highOff)));
     }
 
     // There is a track to follow for a transposition alone, for octaves
