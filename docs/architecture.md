@@ -15,9 +15,9 @@ Upstream Tony analyses the pitch of one recording. This fork makes it a singing 
    the rest, erase, undo, and keep several takes. See [takes.md](takes.md).
 5. Around that: play the reference while recording, latency compensation (with a round
    trip Calibrate Audio can measure), pre-roll, record into selection, an octave-shifted
-   "alternate" pitch track to follow, timed lyrics along the bottom of the pane with the
-   word being sung highlighted and every word editable in place, and a background music
-   track that is played but never analysed.
+   "alternate" pitch track to follow, the music transposed by semitones for each take,
+   timed lyrics along the bottom of the pane with the word being sung highlighted and every
+   word editable in place, and a background music track that is played but never analysed.
 6. **An Android build** ([port-android.md](port-android.md)): a compact layout of large
    buttons, touch gestures on the panes, pitch and lyrics drawn at a size for a small
    screen, sessions opened and saved where they are, and an audio backend of its own. The
@@ -41,8 +41,8 @@ test is built.
 
 | Library | Rule | Contents |
 | --- | --- | --- |
-| `tony_core` | No GUI, no document, no layers. Unit-tested without a window. | `RealtimePitchTracker`, `LiveDotsFeed`, `OctaveSlips`, `VoiceThreshold`, `VoiceGate`, `InputChannel`, `InputDevice`, `InputLevel`, `DeviceSwitch`, `Hotkeys`, `Coverage`, `TakeAudio`, `RecordingAlignment`, `TakeEvents`, `SingingTakes`, `TakesFile`, `TakeTiming`, `TakeDiff`, `Lyrics`, `LyricsTtml`, `LyricsEdit`, `LatencyUtils.h`, `LatencyCheck`, `LatencyCalibration`, `AudioDriverSettings`, `PlaybackSettings`, `AudioRoute`, `StreamLatency`, `PinchZoom`, `VerticalZoom`, `SongScroll`, `PopupArea`, `AndroidFiles`, `DecodedPcm`, `LogFile`; on Android only, `AndroidMediaReadStream` |
-| `tony_app` | Anything that touches a `Document`, a `Layer` or a window. | `MainWindow`, `Analyser`, `AlternatePitchTrack`, `CoverageStrip`, `LyricsTrack`, `LyricsEditor`, `LyricsSize`, `PlotSize`, `TakeCommands`, `TakeLayers`, `PaneUtils`, `AudioCheckRunner`, `CalibrateAudioDialog`, `AudioCheckIndicator`, `AudioDriverMenus`, `VoiceThresholdMenu`, `InputChannelMenu`, `HotkeyTable`, `HotkeyReference`, `HotkeysDialog`, `InputLevelFeed`, `InputLevelMeter`, `CheckInputLevelDialog`, `TakeRecordingSearch`, `CompactLayout`, `SongScrollBar`, `TouchGestures`, `TouchMenuStyle`; on Android only, `OboeAudioIO`, `AndroidStorage`, `AndroidScreen`; in development builds only, `main/dev/` (`DevChecks`, `TakeObserver`) |
+| `tony_core` | No GUI, no document, no layers. Unit-tested without a window. | `RealtimePitchTracker`, `LiveDotsFeed`, `OctaveSlips`, `VoiceThreshold`, `VoiceGate`, `InputChannel`, `InputDevice`, `InputLevel`, `DeviceSwitch`, `Hotkeys`, `Coverage`, `TakeAudio`, `RecordingAlignment`, `TakeReplacement`, `TakeEvents`, `SingingTakes`, `TakesFile`, `TakeTiming`, `TakeDiff`, `AnalysisSettings`, `VoiceTracks`, `PitchCandidates`, `SessionXml`, `Lyrics`, `LyricsTtml`, `LyricsEdit`, `LatencyUtils.h`, `LatencyCheck`, `LatencyCalibration`, `AudioDriverSettings`, `PlaybackSettings`, `SettingsKey`, `AudioRoute`, `StreamLatency`, `StatusLine`, `UserText`, `PinchZoom`, `VerticalZoom`, `SongScroll`, `PopupArea`, `AndroidFiles`, `DecodedPcm`, `LogFile`; on Android only, `AndroidMediaReadStream` |
+| `tony_app` | Anything that touches a `Document`, a `Layer` or a window. | `MainWindow`, `Analyser`, `AlternatePitchTrack`, `CoverageStrip`, `LyricsTrack`, `LyricsEditor`, `LyricsSize`, `PlotSize`, `TakeCommands`, `TakeLayers`, `PaneUtils`, `AudioCheckRunner`, `CalibrateAudioDialog`, `AudioCheckIndicator`, `AudioDriverMenus`, `VoiceThresholdMenu`, `InputChannelMenu`, `InputDeviceMenu`, `HotkeyTable`, `HotkeyReference`, `HotkeysDialog`, `InputLevelFeed`, `InputLevelMeter`, `CheckInputLevelDialog`, `TakeRecordingSearch`, `CompactLayout`, `SongScrollBar`, `TouchGestures`, `TouchMenuStyle`, `SharedFftw`; on Android only, `OboeAudioIO`, `AndroidStorage`, `AndroidScreen`; in development builds only, `main/dev/` (`DevChecks`, `TakeObserver`) |
 
 Android-only files are in the `if system == 'android'` additions to those lists, and
 Android-only code elsewhere is under `#ifdef Q_OS_ANDROID`; neither may change what the
@@ -264,6 +264,49 @@ leaves whoever keeps a pointer to it holding a layer that the redo stack owns an
   else that moves one (the audio check's runner does). The toggles answer `triggered`,
   which `setChecked()` does not emit.
 
+### Transposed playback
+
+The music is played as many semitones higher or lower as the active take says
+([takes.md](takes.md#the-takes-transposition)), at its own speed. The svapp fork's play
+source does it (`setTransposition()`); no audio file is written or changed.
+
+- **Each model is shifted as it is mixed**, by a `TransposingReader` of its own. Its level,
+  pan and fades are applied to what comes out, as to any model's audio, and a model can be
+  left out. Not in `TimeStretchWrapper`, the speed dial's: the whole mix passes through
+  that, the singing too, and it adds latency.
+- **The singing is left out**, and is heard as it was sung: `setupSingingTrackAnalyser()`
+  says so of the take's audio (`setModelTransposable()`), as every recording, take switch,
+  Load Singing Track and session load goes through it. Removing a model from the play
+  source forgets that. A take's pitch track and notes are never sounded; were they to be,
+  they would have to be left out too.
+- **Pitch tracks and notes that are sounded** are synthesised at the other pitch, not
+  shifted.
+- **The shifter's delay is made up for by reading that far ahead**: frame f of what a
+  reader gives is the sound of the model's frame f. So a take is placed against the music
+  as it is in the song's own key ([recording.md](recording.md#latency)).
+- **What was shifted is kept**, more of it than the ring buffers hold. A level moved during
+  playback has the play source fill its buffers again from the frame being played; no two
+  runs of the shifter give the same waveform, so shifting that stretch again would be heard
+  as a jump, and it costs time. `play()` forgets it.
+- **Always Rubber Band's finer engine**, whatever the preference for time-stretching says:
+  the faster one gave steady tones 4 to 20 cents off, and this is there to be sung to.
+- **The buffers are filled 8192 frames at a time**, not all at once: shifting takes a good
+  part of the time it plays for, and playback would wait for all of it.
+- **New ring buffers take over from the old ones.** A change of the key, a level, the loop
+  or the selection is heard through new buffers. They begin with the frame the old ones
+  are to give next (or with the selection, if that frame is not in it any more), and the
+  old ones play on meanwhile; once enough is in the new ones, they skip what the old ones
+  gave since, and take over. While transposed that waits until the new ones are a whole
+  fill ahead, or the old ones nearly empty, or playback would run dry on a slow machine.
+- **Which frames went into the buffers is recorded** (`FilledFrames`), never worked out
+  from how far the filling has got and how much is left to read: playback jumps, in a loop
+  and from one selection to the next, and what the old buffers hold may be from before the
+  loop or the selection was changed. Worked out, it plays a stretch of the song twice or
+  goes back to the start of the selection.
+- **`play()` must empty new buffers that have not taken over yet**, not only the old ones.
+  They were begun for where playback was before, and that would be heard first, which makes
+  a take late by as much.
+
 ### The bottom bar's settings
 
 The mixer of the Show and Play and the Playback Controls toolbars is kept between
@@ -317,8 +360,9 @@ volume and the background music in `MainWindow`.
   the level, as the reference's controls do.
 - **Not remembered, on purpose** (the user's decision): the playback speed, Loop Playback
   and Constrain Playback to Selection, which belong to a song or a moment. The alternate
-  pitch track's octaves are the song's: a session saved with the track on keeps them, in
-  its layer's name.
+  pitch track's octaves are the song's: a session saved with them on keeps them, in the
+  layer's name. The transposition is the take's, and kept with it
+  ([takes.md](takes.md#the-takes-transposition)).
 
 ### Selection and tools
 
@@ -424,6 +468,27 @@ volume and the background music in `MainWindow`.
   the octave count, `"Take 2 Pitch"` links a layer to its take, `"Lyrics"` marks the
   lyrics, `"Background Music"` the background music. They are not translated.
 
+### The two FFT libraries
+
+bqfft (the live tracker, the latency check, the search of Replace Take Audio, the
+spectrogram) and Rubber Band (transposed playback, the speed dial) can both use FFTW, as
+they do with Ubuntu's and MSYS2's packages. Each then has a lock around its calls of FFTW
+and a count of its FFTs, and knows nothing of the other's, which crashes sooner or later
+([forks.md](forks.md#known-defects-in-the-forks-not-fixed)). `shareFftw()` (`SharedFftw`)
+makes it safe, and **both halves of it are needed**:
+
+- FFTW may make or destroy only one plan at a time, which two locks do not see to. FFTW is
+  told to lock its planner itself, where the build has the function for it
+  ([building.md](building.md#what-is-particular-about-this-mesonbuild)).
+- Each library has FFTW clean up when its own count is at 0, which takes away the plans
+  the other still needs. So each is given an FFT that is never destroyed, not at exit
+  either. A library counts an FFT once it has plans, not when it is made: bqfft's is
+  initialised, and Rubber Band's stretcher is fed until it gives output.
+
+**It has to come before anything uses an FFT**, first in `MainWindow`'s constructor: FFTW's
+lock does not cover a plan already being made. A program or test that uses both libraries
+without a window calls it itself, first.
+
 ### Miscellaneous
 
 - `floatvec_t` (bqvec allocator) is not `std::vector<float>`; copy before handing to code
@@ -449,14 +514,36 @@ volume and the background music in `MainWindow`.
 
 ## Smaller features
 
-**Alternate pitch track** (`AlternatePitchTrack`): a copy of the reference pitch model
-shifted by -3..+3 octaves (never 0), in a model of its own with **no source model** so no
-analyser claims it. It rebuilds 50 ms after a burst of changes to the source (queued:
-pYIN writes from its own thread), and `MainWindow::syncAlternatePitchTrack()` re-points
-it on `m_analyser::layersChanged()`, because Analyse Now replaces the reference's pitch
-layer and model. Found again after a session load by its object name (`adopt()`). During
-a take the reference pitch layer is hidden with `showLayer()` and comes back the moment
-recording stops.
+**Alternate pitch track** (`AlternatePitchTrack`), the track to follow: a copy of the
+reference pitch model shifted by -3..+3 octaves (never 0) while the user has them on, by
+the active take's transposition, or by both together, in a model of its own with **no
+source model** so no analyser claims it. It rebuilds 50 ms after a burst of changes to the
+source (queued: pYIN writes from its own thread), and
+`MainWindow::syncAlternatePitchTrack()` re-points it on `m_analyser::layersChanged()`,
+because Analyse Now replaces the reference's pitch layer and model. During a take the
+reference pitch layer is hidden with `showLayer()` and comes back the moment recording
+stops.
+
+- It is on show whenever there is something to shift by (`showAlternatePitchIfWanted()`).
+  The toolbar's Follow button, 8vb and 8va are for the octaves alone: ask
+  `areOctavesOn()` for them, never `isShown()`.
+- **With the octaves on it is saved with the session**, and found again after a load by its
+  object name (`adopt()`), which holds the octaves. For a transposition alone the layer is
+  `"Transposed Pitch Track"` and is not saved, as the take brings it back.
+- Nothing else in the pane moves with the transposition: the reference's own pitch track
+  and notes and the spectrogram stay in the song's key.
+
+**Transpose** (Takes > Transpose, and the bottom toolbar's group after Follow): the same
+actions in both, in the Takes menu as the transposition is the take's
+([takes.md](takes.md#the-takes-transposition)). They are greyed out during a take, as the
+singer is following the pitch they move, and while an audio check runs, which measures by
+it. The value between − and + is as wide as its widest text, so that + stays under the
+pointer.
+
+**The bottom toolbar's gaps give way** (`ToolBarGap`): what stands between its groups of
+buttons is 30 px wide where there is room and closes to 6 px before anything goes behind
+the » at the end. A new group begins with `addGap()` in `setupToolbars()`, never a spacer
+of a fixed width, or it puts the last buttons away on a window that held them.
 
 **Background music**: loaded with `openPath(CreateAdditionalModel)` under the
 `m_loadingBackgroundMusic` flag so `modelAdded()` does not take it for a singing track;
