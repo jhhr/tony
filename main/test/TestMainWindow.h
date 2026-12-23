@@ -389,7 +389,21 @@ public:
     void selectRange(sv::sv_frame_t start, sv::sv_frame_t end) {
         m_viewManager->addSelection(sv::Selection(start, end));
     }
+    // Instead of what is selected, where the above adds to it
+    void selectOnly(sv::sv_frame_t start, sv::sv_frame_t end) {
+        m_viewManager->setSelection(sv::Selection(start, end));
+    }
     void clearSelections() { m_viewManager->clearSelections(); }
+    void setLooping(bool on) { m_viewManager->setPlayLoopMode(on); }
+    // Playback goes round and round from start to end, as with Play
+    // Selection and Loop switched on. They are this window's, and go
+    // with it
+    void loopOver(sv::sv_frame_t start, sv::sv_frame_t end) {
+        clearSelections();
+        selectRange(start, end);
+        m_viewManager->setPlaySelectionMode(true);
+        m_viewManager->setPlayLoopMode(true);
+    }
     sv::MultiSelection::SelectionList selections() {
         return m_viewManager->getSelections();
     }
