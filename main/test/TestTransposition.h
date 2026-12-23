@@ -17,18 +17,27 @@
 // The svapp fork's TransposingReader, which shifts a model's audio in
 // pitch as it is mixed for playback: how true the pitch is, that nothing
 // moves in time, and that what was read once is the same when read again.
+// And SharedFftw, without which it brings down whatever else uses FFTW.
 // What the application does with it is TestRecordWorkflow's.
 
 #include "TestSignals.h"
 
+#include "SharedFftw.h"
+
 #include "audio/TransposingReader.h"
 
+#include <bqfft/FFT.h>
+#include <fftw3.h>
+
+#include <QElapsedTimer>
 #include <QObject>
 #include <QtTest>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <memory>
+#include <thread>
 #include <vector>
 
 class TestTransposition : public QObject
@@ -138,7 +147,114 @@ class TestTransposition : public QObject
         return 1000.0 * at / rate;
     }
 
+    // Whether FFTW has a plan of this size, which nothing else here asks
+    // for, from before. It has none if it was cleaned up since
+    static bool fftwKnows(int size, unsigned flags = FFTW_WISDOM_ONLY) {
+        std::vector<double> in(size), out(size + 2);
+        fftw_plan plan = fftw_plan_dft_r2c_1d
+            (size, in.data(), reinterpret_cast<fftw_complex *>(out.data()),
+             FFTW_ESTIMATE | flags);
+        if (!plan) return false;
+        fftw_destroy_plan(plan);
+        return true;
+    }
+
 private slots:
+    void initTestCase() {
+        shareFftw();
+    }
+
+    // Each of the two libraries has FFTW clean up when it has no FFT left,
+    // at the end of one that was never used too, and so takes the plans of
+    // the other library away. Both have to be kept from it
+    void fftw_is_never_cleaned_up() {
+        const int size = 48;
+        QVERIFY(!fftwKnows(size));
+        QVERIFY(fftwKnows(size, 0)); // makes the plan
+        QVERIFY(fftwKnows(size));
+
+        delete new breakfastquay::FFT(1024);
+        QVERIFY2(fftwKnows(size), "bqfft has cleaned up");
+
+        delete readerOf({ Audio(1024, 0.f) }, 1);
+        QVERIFY2(fftwKnows(size), "Rubber Band has cleaned up");
+
+        // And again at the end of ones that were used
+        {
+            std::vector<double> x(1024), y(1024);
+            breakfastquay::FFT fft(1024);
+            fft.forwardMagnitude(x.data(), y.data());
+            std::unique_ptr<sv::TransposingReader> reader
+                (readerOf({ Audio(1024, 0.f) }, 1));
+            reader->read(0, 1024);
+        }
+        QVERIFY(fftwKnows(size));
+    }
+
+    // What the application does all the time: readers come and go while
+    // the live pitch tracker has FFTs, on a thread of its own, and what
+    // was there before works on. It is a race, which without shareFftw()
+    // ends in a crash of the process
+    void shares_fftw_with_bqfft_data() {
+        // Not both at once: one that stays keeps its own library's count
+        // of FFTs up, which is what shareFftw() is there for
+        QTest::addColumn<bool>("readerStays");
+        QTest::newRow("a reader stays") << true;
+        QTest::newRow("an FFT stays") << false;
+    }
+
+    void shares_fftw_with_bqfft() {
+        QFETCH(bool, readerStays);
+        const double hz = 311.1;
+        const int size = 2048;
+        Audio in = TestSignals::sine(hz, rate, int(3 * rate), 0.3);
+
+        std::unique_ptr<sv::TransposingReader> reader;
+        std::unique_ptr<breakfastquay::FFT> fft;
+        std::vector<double> frame(in.begin(), in.begin() + size);
+        std::vector<double> before(size / 2 + 1), after(size / 2 + 1);
+        if (readerStays) {
+            reader.reset(readerOf({ in }, 1));
+            reader->read(0, int(rate));
+        } else {
+            fft.reset(new breakfastquay::FFT(size));
+            fft->forwardMagnitude(frame.data(), before.data());
+        }
+
+        std::atomic<bool> done(false);
+        std::thread other([&done]() {
+            std::vector<double> x(4096), re(4096), im(4096);
+            for (int i = 0; !done; ++i) {
+                breakfastquay::FFT another(256 << (i % 5));
+                another.forward(x.data(), re.data(), im.data());
+                another.inverse(re.data(), im.data(), x.data());
+            }
+        });
+        Audio note(in.begin(), in.begin() + 8192);
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 1500) {
+            std::unique_ptr<sv::TransposingReader> another
+                (readerOf({ note }, 2));
+            another->read(0, 1024);
+        }
+        done = true;
+        other.join();
+
+        if (readerStays) {
+            auto out = reader->read(int(rate), int(rate));
+            double got = hzOf(out[0], 0, out[0].size());
+            double off = TestSignals::centsBetween
+                (got, hz * std::pow(2.0, 1 / 12.0));
+            QVERIFY2(std::fabs(off) < 1.0,
+                     qPrintable(QString("%1 Hz, %2 cents off")
+                                .arg(got).arg(off)));
+        } else {
+            fft->forwardMagnitude(frame.data(), after.data());
+            QCOMPARE(after, before);
+        }
+    }
+
     // To the cent: it is there to be sung to. The preference for a faster
     // time-stretcher would give up to 20 cents off
     void pitch_is_true_data() {

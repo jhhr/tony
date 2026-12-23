@@ -19,6 +19,7 @@
 #include "NetworkPermissionTester.h"
 #include "Analyser.h"
 #include "CompactLayout.h"
+#include "SharedFftw.h"
 #include "SongScrollBar.h"
 #include "PlotSize.h"
 #include "LyricsSize.h"
@@ -318,6 +319,11 @@ MainWindow::MainWindow(AudioMode audioMode,
     m_lastRecordingRate(0),
     m_audioRunning(false)
 {
+    // Before anything can use an FFT. Nothing the base class makes has
+    // one yet: the play source makes its stretchers, and starts its
+    // thread, when it is given something to play
+    shareFftw();
+
     setWindowTitle(QApplication::applicationName());
 
     // Called from the audio callback: see recordingStarted()
