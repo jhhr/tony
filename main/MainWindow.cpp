@@ -220,6 +220,7 @@ MainWindow::MainWindow(AudioMode audioMode,
     m_transposeDownOctaveAction(nullptr),
     m_transposeToOriginalAction(nullptr),
     m_transpositionLabel(nullptr),
+    m_transposedSinceSaved(false),
     m_referencePitchHiddenForTake(false),
     m_singingPitchHiddenForTake(false),
     m_singingNotesHiddenForTake(false),
@@ -644,6 +645,13 @@ MainWindow::MainWindow(AudioMode audioMode,
             m_activityLog, SLOT(activityHappened(QString)));
     connect(CommandHistory::getInstance(), SIGNAL(activity(QString)),
             m_activityLog, SLOT(activityHappened(QString)));
+
+    // In place of the base class's connection to documentRestored() itself
+    disconnect(CommandHistory::getInstance(), SIGNAL(documentRestored()),
+               this, SLOT(documentRestored()));
+    connect(CommandHistory::getInstance(), &CommandHistory::documentRestored,
+            this, &MainWindow::backWhereSaved);
+
     connect(this, SIGNAL(activity(QString)),
             m_activityLog, SLOT(activityHappened(QString)));
     connect(this, SIGNAL(replacedDocument()), this, SLOT(documentReplaced()));
@@ -3652,7 +3660,16 @@ MainWindow::documentModified()
 void
 MainWindow::documentRestored()
 {
+    m_transposedSinceSaved = false;
     MainWindowBase::documentRestored();
+}
+
+void
+MainWindow::backWhereSaved()
+{
+    // The history knows nothing of a change of the key: with one, there
+    // is still something to save
+    if (!m_transposedSinceSaved) documentRestored();
 }
 
 void
@@ -5130,6 +5147,7 @@ MainWindow::transposeTo(int semitones)
     // that it was sung in another key is the singer's business
     syncTransposition();
     documentModified();
+    m_transposedSinceSaved = true;
 
     QString text = SingingTakes::transpositionText
         (m_takes->getTransposition());

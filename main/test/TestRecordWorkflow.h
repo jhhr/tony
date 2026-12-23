@@ -12545,6 +12545,39 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(followTrackIsAt(-11), 5000);
     }
 
+    // Undone back to where it was saved, a session has nothing to save --
+    // but for a new key, which no undo takes back and which would be lost
+    // without a word
+    void a_new_key_is_still_to_be_saved_after_an_undo() {
+        FakeAudioIO::Config config;
+        config.input = tone(highHz, 3.0);
+        makeWindow(config);
+        openReference(writeWav(tone(lowHz, 2.0)));
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->doSaveSessionAs(m_dir.filePath("new-key.ton")));
+        take(500);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->isDocumentModified());
+
+        QCOMPARE(undoOnce(), QString("Record Singing"));
+        QVERIFY(!m_window->isDocumentModified());
+
+        QCOMPARE(redoOnce(), QString("Record Singing"));
+        m_window->transposeUpAction()->trigger();
+        QCOMPARE(undoOnce(), QString("Record Singing"));
+        QCOMPARE(m_window->takes()->getTransposition(), 1);
+        QVERIFY2(m_window->isDocumentModified(),
+                 "the session is taken for saved, and its key is not");
+
+        // Once it is saved, an undo is again all there is to it
+        m_window->doSaveSession();
+        QVERIFY(!m_window->isDocumentModified());
+        QCOMPARE(redoOnce(), QString("Record Singing"));
+        QVERIFY(m_window->isDocumentModified());
+        QCOMPARE(undoOnce(), QString("Record Singing"));
+        QVERIFY(!m_window->isDocumentModified());
+    }
+
     void alternate_pitch_session_round_trip() {
         makeWindow(FakeAudioIO::Config());
         openReference(writeWav(tone(lowHz, 1.0)));

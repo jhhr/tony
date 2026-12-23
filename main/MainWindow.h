@@ -341,6 +341,9 @@ protected slots:
     virtual void transposeUpOctave();
     virtual void transposeDownOctave();
     virtual void transposeToOriginal();
+
+    // Undo or redo has come back to where the session was last saved
+    void backWhereSaved();
     void syncSongScrollBar();
 
     virtual void importLyrics();
@@ -581,6 +584,7 @@ protected:
     QAction       *m_transposeDownOctaveAction;
     QAction       *m_transposeToOriginalAction;
     QLabel        *m_transpositionLabel;
+    bool           m_transposedSinceSaved; // which no undo takes back
     void setupTransposeMenu(QMenu *takesMenu);
     void transposeTo(int semitones);
     void syncTransposition();
