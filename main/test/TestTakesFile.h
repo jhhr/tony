@@ -122,6 +122,37 @@ private slots:
         QCOMPARE(read.takes[1].audioPath, QString("C:/songs/two.wav"));
     }
 
+    // Each take with its transposition, and a session with no take yet
+    // with the one its first will have
+    void transposition_round_trip() {
+        SingingTakes takes;
+        takes.setTransposition(4);
+        QString element = TakesFile::toXml(takes);
+        TakesFile::Takes read = readString(inDocument(element));
+        QVERIFY(read.found);
+        QVERIFY(read.takes.empty());
+        QCOMPARE(read.transposition, 4);
+
+        takes.addTake("Take %4");
+        takes.addTake();
+        takes.setTransposition(-1);
+        takes.addTake();
+        takes.setTransposition(0);
+
+        element = TakesFile::toXml(takes);
+        read = readString(inDocument(element));
+        QCOMPARE(read.transposition, 0);
+        QCOMPARE(int(read.takes.size()), 3);
+        QCOMPARE(read.takes[0].name, QString("Take %4"));
+        QCOMPARE(read.takes[0].transposition, 4);
+        QCOMPARE(read.takes[1].transposition, -1);
+        QCOMPARE(read.takes[2].transposition, 0);
+
+        // Nothing is written for none, so a session that has no use for it
+        // is the file it always was
+        QCOMPARE(int(element.count("transpose=")), 2);
+    }
+
     // A take with no recording in it yet has no audio file
     void empty_take() {
         SingingTakes takes;

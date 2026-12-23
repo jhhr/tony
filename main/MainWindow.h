@@ -334,6 +334,13 @@ protected slots:
     virtual void alternatePitchUp();
     virtual void alternatePitchDown();
     virtual void syncAlternatePitchTrack();
+
+    // Takes > Transpose, and the same in the toolbar
+    virtual void transposeUp();
+    virtual void transposeDown();
+    virtual void transposeUpOctave();
+    virtual void transposeDownOctave();
+    virtual void transposeToOriginal();
     void syncSongScrollBar();
 
     virtual void importLyrics();
@@ -556,6 +563,27 @@ protected:
     bool           m_referencePitchHiddenForTake;
     void stepAlternatePitch(bool up);
     void updateAlternatePitchForTake();
+
+    // Its layer made or taken away, by whether there is anything for it
+    // to show: the octaves the user asked for, or a transposition
+    void showAlternatePitchIfWanted();
+
+    // The transposition of the active take: how many semitones higher the
+    // reference and the background music are played than they are, and the
+    // pitch to follow is shown.  SingingTakes holds it.  Changed by
+    // transposeTo() alone, which the actions call; wherever another take
+    // becomes the active one, or the takes are restored or cleared,
+    // syncTransposition() brings the playback and the pane along.
+    QAction       *m_transposeUpAction;
+    QAction       *m_transposeDownAction;
+    QAction       *m_transposeUpOctaveAction;
+    QAction       *m_transposeDownOctaveAction;
+    QAction       *m_transposeToOriginalAction;
+    QLabel        *m_transpositionLabel;
+    void setupTransposeMenu(QMenu *takesMenu);
+    void transposeTo(int semitones);
+    void syncTransposition();
+    void updateTransposeActions();
 
     // The take's own pitch and notes are put out of sight while it is
     // being recorded into, as the reference is for the alternate above:

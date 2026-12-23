@@ -212,6 +212,12 @@ MainWindow::MainWindow(AudioMode audioMode,
     m_showAlternatePitch(nullptr),
     m_alternatePitchUpAction(nullptr),
     m_alternatePitchDownAction(nullptr),
+    m_transposeUpAction(nullptr),
+    m_transposeDownAction(nullptr),
+    m_transposeUpOctaveAction(nullptr),
+    m_transposeDownOctaveAction(nullptr),
+    m_transposeToOriginalAction(nullptr),
+    m_transpositionLabel(nullptr),
     m_referencePitchHiddenForTake(false),
     m_singingPitchHiddenForTake(false),
     m_singingNotesHiddenForTake(false),
@@ -1484,6 +1490,8 @@ MainWindow::setupTakesMenu()
 
     m_takesMenu->addSeparator();
 
+    setupTransposeMenu(m_takesMenu);
+
     m_replaceTakeAudioAction =
         new QAction(tr("Replace Take Audio from Re&cording..."), this);
     m_replaceTakeAudioAction->setStatusTip
@@ -1494,6 +1502,53 @@ MainWindow::setupTakesMenu()
             this, &MainWindow::replaceTakeAudioFromRecording);
     m_replaceTakeAudioAction->setEnabled(false);
     m_takesMenu->addAction(m_replaceTakeAudioAction);
+}
+
+void
+MainWindow::setupTransposeMenu(QMenu *takesMenu)
+{
+    // A setting of the take, not a change to its singing: it is not
+    // undoable, and leaves the undo history alone
+    QMenu *menu = takesMenu->addMenu(tr("&Transpose"));
+    menu->setTearOffEnabled(true);
+
+    auto add = [&](QString text, QString tip, void (MainWindow::*slot)()) {
+        QAction *action = new QAction(text, this);
+        action->setStatusTip(tip);
+        connect(action, &QAction::triggered, this, slot);
+        action->setEnabled(false);
+        menu->addAction(action);
+        return action;
+    };
+
+    m_transposeUpAction = add
+        (tr("&Up a Semitone"),
+         tr("Play the music a semitone higher for this take, and show the pitch to follow as high"),
+         &MainWindow::transposeUp);
+    m_transposeDownAction = add
+        (tr("&Down a Semitone"),
+         tr("Play the music a semitone lower for this take, and show the pitch to follow as low"),
+         &MainWindow::transposeDown);
+    menu->addSeparator();
+    m_transposeUpOctaveAction = add
+        (tr("Up an &Octave"),
+         tr("Play the music an octave higher for this take, and show the pitch to follow as high"),
+         &MainWindow::transposeUpOctave);
+    m_transposeDownOctaveAction = add
+        (tr("Down an O&ctave"),
+         tr("Play the music an octave lower for this take, and show the pitch to follow as low"),
+         &MainWindow::transposeDownOctave);
+    menu->addSeparator();
+    m_transposeToOriginalAction = add
+        (tr("Original &Key"),
+         tr("Play the music as it is for this take"),
+         &MainWindow::transposeToOriginal);
+
+    // The first two are in the toolbar as well, which shows this text
+    m_transposeUpAction->setIconText("+");
+    m_transposeUpAction->setToolTip(m_transposeUpAction->statusTip());
+    m_transposeDownAction->setIconText(QChar(0x2212)); // a minus sign
+    m_transposeDownAction->setToolTip(m_transposeDownAction->statusTip());
 }
 
 void
@@ -2636,6 +2691,31 @@ MainWindow::setupToolbars()
     connect(m_alternatePitchUpAction, SIGNAL(triggered()),
             this, SLOT(alternatePitchUp()));
 
+    // The music, and the pitch to follow with it, a few semitones up or
+    // down: the take's transposition
+    spacer = new QLabel;
+    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
+    toolbar->addWidget(spacer);
+
+    {
+        QLabel *transposeLabel = new QLabel(tr("Transpose:"));
+        QFont f = transposeLabel->font();
+        f.setPointSize(f.pointSize() - 1);
+        transposeLabel->setFont(f);
+        transposeLabel->setEnabled(false);
+        toolbar->addWidget(transposeLabel);
+    }
+
+    toolbar->addAction(m_transposeDownAction);
+    m_transpositionLabel = new QLabel(SingingTakes::transpositionText(0));
+    m_transpositionLabel->setAlignment(Qt::AlignCenter);
+    // Wide enough for any, so that the buttons stay under the pointer
+    m_transpositionLabel->setMinimumWidth
+        (m_transpositionLabel->fontMetrics().horizontalAdvance
+         (SingingTakes::transpositionText(SingingTakes::minTransposition)));
+    toolbar->addWidget(m_transpositionLabel);
+    toolbar->addAction(m_transposeUpAction);
+
     // Background music section: an additional audio track that plays
     // alongside the reference track but is never analysed.
     spacer = new QLabel;
@@ -3125,6 +3205,7 @@ MainWindow::updateMenuStates()
     bool canChange = takeOperationsAllowed();
     emit canChangeTakes(canChange);
     emit canActOnTake(canChange && m_takes->getActiveIndex() >= 0);
+    updateTransposeActions();
 
     if (m_importLyricsAction) {
         m_importLyricsAction->setEnabled(lyricsImportAllowed());
@@ -3436,7 +3517,8 @@ MainWindow::updateLayerStatuses()
     if (m_showAlternatePitch) {
         bool haveReference = (m_document && getMainModel() &&
                               m_paneStack && m_paneStack->getPaneCount() > 0);
-        bool shown = m_alternatePitch->isShown();
+        // Not whether it is shown: a transposition alone shows it too
+        bool shown = m_alternatePitch->areOctavesOn();
         bool inTake = (m_recordTarget && m_recordTarget->isRecording());
         m_showAlternatePitch->setEnabled(haveReference && !inTake);
         m_showAlternatePitch->setChecked(shown);
@@ -3449,6 +3531,8 @@ MainWindow::updateLayerStatuses()
         m_alternatePitchDownAction->setEnabled
             (shown && !inTake && m_alternatePitch->canStep(false));
     }
+
+    updateTransposeActions();
 
     // Lyrics: shown or hidden once there are some
     if (m_showLyrics && m_lyrics) {
@@ -3600,6 +3684,7 @@ MainWindow::closeSession()
     teardownSingingTrackAnalyser();
     teardownBackgroundMusic();
     m_alternatePitch->hide();
+    m_alternatePitch->setOctavesOn(false);
     m_coverageStrip->hide();
     m_lyrics->hide();
     // The fade goes with the lyrics.  m_analyser stays for the next file,
@@ -3656,6 +3741,7 @@ MainWindow::closeSession()
     m_takeFoldersMade.clear();
 
     m_takes->clear();
+    syncTransposition();
     m_takePosition = 0;
     m_takePreRoll = 0;
     m_takeEnd = -1;
@@ -4905,11 +4991,27 @@ MainWindow::alternatePitchToggled()
         return;
     }
 
-    if (m_alternatePitch->isShown()) {
+    m_alternatePitch->setOctavesOn(!m_alternatePitch->areOctavesOn());
+    showAlternatePitchIfWanted();
+
+    // The layer comes and goes without a command, as it must (see
+    // teardownRealtimePitchLayer()), but the session has changed
+    documentModified();
+
+    updateLayerStatuses();
+}
+
+void
+MainWindow::showAlternatePitchIfWanted()
+{
+    bool wanted = (m_alternatePitch->isWanted() &&
+                   m_document && getMainModel() &&
+                   m_paneStack && m_paneStack->getPaneCount() > 0);
+
+    if (wanted == m_alternatePitch->isShown()) return;
+
+    if (!wanted) {
         m_alternatePitch->hide();
-        // The layer went without a command, as it must (see
-        // teardownRealtimePitchLayer()), but the session has changed
-        documentModified();
     } else if (m_alternatePitch->show(m_document, m_paneStack->getPane(0))) {
         // The new layer is on top, and is the one the editing tools
         // would work on: put the tracks that can be edited back there,
@@ -4917,12 +5019,7 @@ MainWindow::alternatePitchToggled()
         m_analyser->stackLayers();
         if (m_analyser2) m_analyser2->stackLayers();
         syncAlternatePitchTrack();
-        // As above: the layer arrives without a command, so the change to
-        // the session has to be noted here
-        documentModified();
     }
-
-    updateLayerStatuses();
 }
 
 void
@@ -4940,13 +5037,109 @@ MainWindow::alternatePitchDown()
 void
 MainWindow::stepAlternatePitch(bool up)
 {
-    if (!m_alternatePitch->isShown() || !m_alternatePitch->canStep(up)) return;
+    if (!m_alternatePitch->areOctavesOn() ||
+        !m_alternatePitch->canStep(up)) return;
     m_alternatePitch->step(up);
     documentModified();
     updateLayerStatuses();
     getStatusLabel()->setText
         (tr("Alternate pitch track: %1")
          .arg(AlternatePitchTrack::describe(m_alternatePitch->getOctaves())));
+}
+
+void
+MainWindow::transposeUp()
+{
+    transposeTo(m_takes->getTransposition() + 1);
+}
+
+void
+MainWindow::transposeDown()
+{
+    transposeTo(m_takes->getTransposition() - 1);
+}
+
+void
+MainWindow::transposeUpOctave()
+{
+    transposeTo(m_takes->getTransposition() + 12);
+}
+
+void
+MainWindow::transposeDownOctave()
+{
+    transposeTo(m_takes->getTransposition() - 12);
+}
+
+void
+MainWindow::transposeToOriginal()
+{
+    transposeTo(0);
+}
+
+void
+MainWindow::transposeTo(int semitones)
+{
+    // The singer is following it, or a check is measuring by it
+    if (!m_document || !getMainModel()) return;
+    if (m_recordTarget && m_recordTarget->isRecording()) return;
+    if (audioCheckRunning()) return;
+
+    int before = m_takes->getTransposition();
+    m_takes->setTransposition(semitones);
+    if (m_takes->getTransposition() == before) return;
+
+    // Whatever the take holds already: its singing is not transposed, and
+    // that it was sung in another key is the singer's business
+    syncTransposition();
+    documentModified();
+
+    QString text = SingingTakes::transpositionText
+        (m_takes->getTransposition());
+    getStatusLabel()->setText(tr("Transposition: %1").arg(text));
+    emit activity(tr("Transpose to %1").arg(text));
+}
+
+void
+MainWindow::syncTransposition()
+{
+    int semitones = m_takes->getTransposition();
+
+    if (m_playSource) m_playSource->setTransposition(semitones);
+
+    m_alternatePitch->setTransposition(semitones);
+    showAlternatePitchIfWanted();
+
+    updateTransposeActions();
+}
+
+void
+MainWindow::updateTransposeActions()
+{
+    if (!m_transposeUpAction) return;
+
+    int semitones = m_takes->getTransposition();
+    bool can = (m_document && getMainModel() &&
+                !(m_recordTarget && m_recordTarget->isRecording()) &&
+                !audioCheckRunning());
+
+    auto canMoveBy = [&](int by) {
+        return can &&
+            semitones + by >= SingingTakes::minTransposition &&
+            semitones + by <= SingingTakes::maxTransposition;
+    };
+
+    m_transposeUpAction->setEnabled(canMoveBy(1));
+    m_transposeDownAction->setEnabled(canMoveBy(-1));
+    m_transposeUpOctaveAction->setEnabled(canMoveBy(12));
+    m_transposeDownOctaveAction->setEnabled(canMoveBy(-12));
+    m_transposeToOriginalAction->setEnabled(can && semitones != 0);
+
+    if (m_transpositionLabel) {
+        m_transpositionLabel->setText
+            (SingingTakes::transpositionText(semitones));
+        m_transpositionLabel->setEnabled(can);
+    }
 }
 
 void
@@ -5459,6 +5652,11 @@ MainWindow::setupSingingTrackAnalyser(sv::ModelId singingModelId, bool deferAnal
 
     // Tear down any previous secondary analyser
     teardownSingingTrackAnalyser();
+
+    // The singing is heard as it was sung, however the music is transposed
+    if (m_playSource) {
+        m_playSource->setModelTransposable(singingModelId, false);
+    }
 
     // Create the secondary analyser with the singing-track colour scheme
     m_analyser2 = new Analyser(Analyser::SecondaryColors);
@@ -8106,9 +8304,13 @@ MainWindow::restoreTakes(QString sessionPath)
         }
     }
 
+    // Of no take, for a session without one: every take has its own
+    m_takes->setTransposition(stored.transposition);
+
     for (const TakesFile::Take &take : stored.takes) {
 
         QString name = m_takes->addTake(take.name);
+        m_takes->setTransposition(take.transposition);
 
         // The coverage of a take is stored in the regions of its own
         // coverage strip, which the document has put back into the pane
@@ -8185,6 +8387,7 @@ MainWindow::restoreTakes(QString sessionPath)
     } else {
         putOtherTakeLayersAway();
     }
+    syncTransposition();
 
     if (!missing.isEmpty()) {
         QMessageBox::warning
@@ -8883,6 +9086,7 @@ MainWindow::switchToTake(int index)
 
     deactivateTake();
     m_takes->setActiveIndex(index);
+    syncTransposition();
     bool ok = activateTake();
 
     updateTakeCombo();
@@ -9114,6 +9318,7 @@ MainWindow::deleteTakeAt(int index)
     }
 
     m_takes->removeTake(index);
+    syncTransposition();
 
     // A neighbour is the active take now, or there is none at all.  Its
     // audio has to be opened either way: the take that was deleted had it

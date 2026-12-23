@@ -1103,6 +1103,42 @@ class TestRecordWorkflow : public QObject
         }
     }
 
+    // The transposition of a take (Takes > Transpose): the music, and the
+    // pitch to follow with it, some semitones up or down
+
+    // How loud a tone at hz is in what one ear heard, over 0.6 s from
+    // "from" on
+    double heard(int channel, size_t from, double hz) {
+        return amplitudeAt(m_window->fake()->getCapturedOutput(channel),
+                           from, 26400, hz);
+    }
+
+    static double transposed(double hz, int semitones) {
+        return hz * std::pow(2.0, semitones / 12.0);
+    }
+
+    // The follow track is the reference's, note for note, that many
+    // semitones from it
+    bool followTrackIsAt(int semitones) {
+        auto alt = pitchEvents(m_window->alternatePitch()->getLayer());
+        auto ref = pitchEvents(m_window->analyser());
+        if (ref.empty() || alt.size() != ref.size()) return false;
+        for (size_t i = 0; i < ref.size(); ++i) {
+            if (alt[i].getFrame() != ref[i].getFrame()) return false;
+            double want = transposed(ref[i].getValue(), semitones);
+            if (std::fabs(alt[i].getValue() - want) > 0.01) return false;
+        }
+        return true;
+    }
+
+    int transposedLayersInDocument() {
+        int n = 0;
+        for (sv::Layer *layer : m_window->document()->getLayers()) {
+            if (layer->objectName() == "Transposed Pitch Track") ++n;
+        }
+        return n;
+    }
+
     int alternateLayersInDocument() {
         int n = 0, octaves = 0;
         for (sv::Layer *layer : m_window->document()->getLayers()) {
@@ -11284,6 +11320,374 @@ private slots:
         QVERIFY(!reference->isLayerDormant(pane));
         waitForSomethingRecorded();
         stopTake();
+    }
+
+    // The reference and the background music are heard transposed, with
+    // the pitch track and the notes that are played along with them, and
+    // the singing as it was sung
+    void transposition_is_heard() {
+        makeWindow(FakeAudioIO::Config());
+        openReference(writeWav(TestSignals::sine(lowHz, rate, int(5 * rate),
+                                                 0.3)));
+        if (QTest::currentTestFailed()) return;
+        m_window->doLoadBackgroundMusic
+            (writeWav(TestSignals::sine(swapHz, rate, int(5 * rate), 0.3)));
+        QVERIFY(m_window->backgroundMusicLayer());
+        m_window->loadSingingTrack
+            (writeWav(TestSignals::sine(highHz, rate, int(5 * rate), 0.3)));
+        QTRY_VERIFY_WITH_TIMEOUT(analysed(m_window->analyser2()), 30000);
+
+        auto playFor = [this](int ms, size_t &from) {
+            from = m_window->fake()->getCapturedOutput().size();
+            m_window->seekTo(0);
+            m_window->doPlay();
+            QTest::qWait(ms);
+            QVERIFY(m_window->playSource()->isPlaying());
+            m_window->doPlay();
+            from += size_t(0.5 * rate);
+            QVERIFY(m_window->fake()->getCapturedOutput().size() >
+                    from + 26400);
+        };
+
+        size_t from = 0;
+        playFor(1300, from);
+        if (QTest::currentTestFailed()) return;
+        double plainReference = heard(0, from, lowHz);
+        double plainMusic = heard(0, from, swapHz);
+        double plainSinging = heard(0, from, highHz);
+        double plainNotes = heard(1, from, lowHz);
+        QVERIFY(plainReference > 0.02);
+        QVERIFY(plainMusic > 0.02);
+        QVERIFY(plainSinging > 0.02);
+        QVERIFY(plainNotes > 0.005);
+
+        for (int i = 0; i < 3; ++i) m_window->transposeUpAction()->trigger();
+        QCOMPARE(m_window->playSource()->getTransposition(), 3.0);
+        playFor(1300, from);
+        if (QTest::currentTestFailed()) return;
+
+        auto alike = [](double a, double b) {
+            return a > 0.8 * b && a < 1.25 * b;
+        };
+        double reference = heard(0, from, transposed(lowHz, 3));
+        double music = heard(0, from, transposed(swapHz, 3));
+        double singing = heard(0, from, highHz);
+        double notes = heard(1, from, transposed(lowHz, 3));
+        QString detail = QString("reference %1 (%2), music %3 (%4), singing "
+                                 "%5 (%6), its pitch and notes %7 (%8)")
+            .arg(reference).arg(plainReference).arg(music).arg(plainMusic)
+            .arg(singing).arg(plainSinging).arg(notes).arg(plainNotes);
+        QVERIFY2(alike(reference, plainReference) && alike(music, plainMusic) &&
+                 alike(singing, plainSinging) && notes > 0.3 * plainNotes,
+                 qPrintable(detail));
+
+        // And nothing is left where it was, or of the singing moved
+        for (int ear : { 0, 1 }) {
+            for (double gone : { lowHz, swapHz, transposed(highHz, 3) }) {
+                double left = heard(ear, from, gone);
+                QVERIFY2(left < 0.1 * std::min(plainReference, plainMusic),
+                         qPrintable(QString("%1 Hz is heard at %2 in ear %3; ")
+                                    .arg(gone).arg(left).arg(ear) + detail));
+            }
+        }
+    }
+
+    // Changed while it plays, it is heard within a moment, and playback
+    // does not break off to work it out
+    void transposition_changes_during_playback() {
+        makeWindow(FakeAudioIO::Config(), true, false);
+        openReference(writeWav(TestSignals::sine(lowHz, rate, int(8 * rate),
+                                                 0.3)));
+        if (QTest::currentTestFailed()) return;
+
+        size_t start = m_window->fake()->getCapturedOutput().size();
+        m_window->doPlay();
+        QTest::qWait(1000);
+        QVERIFY(m_window->playSource()->isPlaying());
+
+        m_window->transposeDownAction()->trigger();
+        QTest::qWait(300);
+        m_window->transposeDownAction()->trigger();
+        size_t changed = m_window->fake()->getCapturedOutput().size();
+        QTest::qWait(1500);
+        sv::sv_frame_t at = m_window->playbackFrame();
+        size_t now = m_window->fake()->getCapturedOutput().size();
+        m_window->doPlay();
+
+        double moved = heard(0, changed + size_t(0.7 * rate),
+                             transposed(lowHz, -2));
+        QVERIFY2(moved > 0.05, qPrintable(QString("%1").arg(moved)));
+
+        // No silence once it had begun
+        auto output = m_window->fake()->getCapturedOutput(0);
+        size_t from = start;
+        while (from < now && std::fabs(output[from]) < 0.01f) ++from;
+        size_t quiet = 0, longest = 0;
+        for (size_t i = from; i < now; ++i) {
+            quiet = (std::fabs(output[i]) < 1e-3f ? quiet + 1 : 0);
+            longest = std::max(longest, quiet);
+        }
+        QVERIFY2(longest < size_t(0.005 * rate),
+                 qPrintable(QString("playback was silent for %1 frames")
+                            .arg(longest)));
+
+        // Nor did the song stand still or skip: the playhead is where the
+        // time played puts it
+        double played = double(now - from) / rate, reached = double(at) / rate;
+        QVERIFY2(std::fabs(played - reached) < 0.15,
+                 qPrintable(QString("%1 s were played, and the playhead is "
+                                    "at %2 s").arg(played).arg(reached)));
+    }
+
+    // The microphone hears the music and nothing else, so what a take
+    // holds is what was played: at the transposed pitch, and at the time
+    // the reference has it, which is where a singer in time would be
+    void transposed_music_keeps_its_time_in_a_take() {
+        FakeAudioIO::Config config;
+        config.playbackLatency = 2 * 4096;
+        config.recordLatency = 4096;
+        config.inputDelay = 3 * 4096;
+        config.loopback = true;
+        makeWindow(config, true, false);
+        m_window->analyser()->setPlainAnalysis(true);
+        m_window->setPlayReferenceWhileRecording(true);
+        openReference(writeWav(melody(0.75)));
+        if (QTest::currentTestFailed()) return;
+
+        for (int i = 0; i < 2; ++i) m_window->transposeUpAction()->trigger();
+        take(2200);
+        if (QTest::currentTestFailed()) return;
+
+        // The take was made at the transposition that was set before there
+        // was one
+        QCOMPARE(m_window->takes()->getTakeCount(), 1);
+        QCOMPARE(m_window->takes()->getTransposition(), 2);
+
+        auto sung = pitchEvents(m_window->analyser2());
+        auto low = eventsBetween(sung, sv::sv_frame_t(0.2 * rate),
+                                 sv::sv_frame_t(0.6 * rate));
+        double off = TestSignals::centsBetween(medianHz(low),
+                                               transposed(lowHz, 2));
+        QVERIFY2(std::fabs(off) < 10.0,
+                 qPrintable(QString("the music was %1 Hz, %2 cents off")
+                            .arg(medianHz(low)).arg(off)));
+
+        sv::sv_frame_t refStep = stepFrame(pitchEvents(m_window->analyser()));
+        sv::sv_frame_t heardStep = -1;
+        double mid = transposed(std::sqrt(lowHz * highHz), 2);
+        for (const auto &e : sung) {
+            if (e.getValue() > mid) { heardStep = e.getFrame(); break; }
+        }
+        QVERIFY(refStep > 0);
+        QVERIFY(heardStep > 0);
+        QVERIFY2(std::llabs(heardStep - refStep) <= 2 * hop,
+                 qPrintable(QString("the step was heard at %1, and is at %2 "
+                                    "in the reference")
+                            .arg(heardStep).arg(refStep)));
+    }
+
+    // There is a track to follow for a transposition alone, for octaves
+    // alone, and for both at once
+    void transposition_moves_the_pitch_to_follow() {
+        FakeAudioIO::Config config;
+        config.input = tone(highHz, 3.0);
+        makeWindow(config);
+        QVERIFY(!m_window->transposeUpAction()->isEnabled());
+        openReference(writeWav(tone(lowHz, 1.0)));
+        if (QTest::currentTestFailed()) return;
+
+        AlternatePitchTrack *alt = m_window->alternatePitch();
+        QVERIFY(m_window->transposeUpAction()->isEnabled());
+        QVERIFY(!m_window->transposeToOriginalAction()->isEnabled());
+        QVERIFY(!alt->isShown());
+        QCOMPARE(m_window->transpositionShown(), QString("0"));
+        m_window->discardModifications();
+
+        m_window->transposeUpAction()->trigger();
+        QVERIFY(m_window->isDocumentModified());
+        QCOMPARE(m_window->transpositionShown(), QString("+1"));
+        QVERIFY(alt->isShown());
+        QVERIFY(followTrackIsAt(1));
+        QCOMPARE(colourOf(alt->getLayer()), colourNamed("Faded Brown"));
+        QVERIFY(!alt->getLayer()->getPlayParameters()->isPlayAudible());
+        // The octaves are still the user's to switch on
+        QVERIFY(!m_window->alternatePitchAction()->isChecked());
+        QVERIFY(!m_window->alternatePitchDownAction()->isEnabled());
+
+        m_window->doToggleAlternatePitch();
+        QVERIFY(m_window->alternatePitchAction()->isChecked());
+        QVERIFY(followTrackIsAt(-11));
+        QCOMPARE(transposedLayersInDocument(), 0);
+        m_window->doStepAlternatePitch(true);
+        QVERIFY(followTrackIsAt(13));
+        m_window->transposeDownAction()->trigger();
+        m_window->transposeDownAction()->trigger();
+        QVERIFY(followTrackIsAt(11));
+
+        // It is what is sung to, in place of the reference's own
+        m_window->doToggleAlternatePitch();
+        QVERIFY(followTrackIsAt(-1));
+        sv::Pane *pane = m_window->paneStack()->getPane(0);
+        sv::Layer *reference =
+            m_window->analyser()->getLayer(Analyser::PitchTrack);
+        QVERIFY(!reference->isLayerDormant(pane));
+        startTake();
+        if (QTest::currentTestFailed()) return;
+        QCOMPARE(colourOf(alt->getLayer()), colourNamed("Dark Brown"));
+        QVERIFY(reference->isLayerDormant(pane));
+        // Not to be moved under the singer
+        for (QAction *action : { m_window->transposeUpAction(),
+                                 m_window->transposeDownAction(),
+                                 m_window->transposeUpOctaveAction(),
+                                 m_window->transposeToOriginalAction() }) {
+            QVERIFY(!action->isEnabled());
+        }
+        waitForSomethingRecorded();
+        stopTake();
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(!reference->isLayerDormant(pane));
+
+        // The key is free to change with singing in the take, which stays
+        // as it is
+        TakeSnapshot before = snapshotTake();
+        QVERIFY(m_window->transposeToOriginalAction()->isEnabled());
+        m_window->transposeToOriginalAction()->trigger();
+        QCOMPARE(m_window->playSource()->getTransposition(), 0.0);
+        QVERIFY(!alt->isShown());
+        QCOMPARE(transposedLayersInDocument(), 0);
+        verifyTakeMatches(before);
+        if (QTest::currentTestFailed()) return;
+
+        // Undo is for the recording: the key is none of its business
+        m_window->transposeUpAction()->trigger();
+        QVERIFY(undoOnce() != "");
+        QCOMPARE(m_window->takes()->getTransposition(), 1);
+        QVERIFY(followTrackIsAt(1));
+        verifyPlaySourceClean();
+    }
+
+    void transposition_stops_at_an_octave() {
+        makeWindow(FakeAudioIO::Config());
+        openReference(writeWav(tone(lowHz, 1.0)));
+        if (QTest::currentTestFailed()) return;
+
+        m_window->transposeUpOctaveAction()->trigger();
+        QCOMPARE(m_window->takes()->getTransposition(), 12);
+        QVERIFY(followTrackIsAt(12));
+        QVERIFY(!m_window->transposeUpAction()->isEnabled());
+        QVERIFY(!m_window->transposeUpOctaveAction()->isEnabled());
+        QVERIFY(m_window->transposeDownOctaveAction()->isEnabled());
+        m_window->transposeDownOctaveAction()->trigger();
+        QCOMPARE(m_window->takes()->getTransposition(), 0);
+        QVERIFY(m_window->transposeUpOctaveAction()->isEnabled());
+    }
+
+    // One take in the song's own key and another in the singer's: each is
+    // switched to with its music, and both come back with the session
+    void transposition_belongs_to_the_take() {
+        FakeAudioIO::Config config;
+        config.input = tone(highHz, 4.0);
+        makeWindow(config);
+        openReference(writeWav(tone(lowHz, 1.5)));
+        if (QTest::currentTestFailed()) return;
+        AlternatePitchTrack *alt = m_window->alternatePitch();
+
+        take(600);
+        if (QTest::currentTestFailed()) return;
+        m_window->doNewEmptyTake();
+        m_window->transposeUpAction()->trigger();
+        m_window->transposeUpAction()->trigger();
+        take(600);
+        if (QTest::currentTestFailed()) return;
+        sv::ModelId singing = m_window->analyser2()->getMainModelId();
+        QVERIFY(!singing.isNone());
+
+        auto verifyAt = [&](int semitones) {
+            QCOMPARE(m_window->playSource()->getTransposition(),
+                     double(semitones));
+            QCOMPARE(m_window->transpositionShown(),
+                     SingingTakes::transpositionText(semitones));
+            QCOMPARE(alt->isShown(), semitones != 0);
+            if (semitones != 0) {
+                QTRY_VERIFY_WITH_TIMEOUT(followTrackIsAt(semitones), 5000);
+            }
+        };
+
+        verifyAt(2);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->doSwitchToTake(0));
+        verifyAt(0);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->doSwitchToTake(1));
+        verifyAt(2);
+        if (QTest::currentTestFailed()) return;
+
+        // Another go is in the same key, and so is a copy
+        m_window->doNewEmptyTake();
+        verifyAt(2);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->doDeleteTakeAt(2));
+        verifyAt(2);
+        if (QTest::currentTestFailed()) return;
+
+        // The files the session names are the songs' own and the takes':
+        // transposing writes none
+        QString session = m_dir.filePath("transposed.ton");
+        QVERIFY(m_window->saveSessionFile(session));
+        QCOMPARE(int(wavsIn(TakesFile::takesFolder(session)).size()), 2);
+        QByteArray document = sessionDocument(session);
+        QCOMPARE(int(document.count("transpose=\"2\"")), 1);
+        QVERIFY2(!document.contains("Transposed Pitch Track"),
+                 "the session holds the layer that the take brings back");
+
+        // Nothing of it stays for the next song
+        m_window->doCloseSession();
+        openReference(writeWav(tone(highHz, 1.0)));
+        if (QTest::currentTestFailed()) return;
+        verifyAt(0);
+        if (QTest::currentTestFailed()) return;
+
+        reopenSession(session);
+        if (QTest::currentTestFailed()) return;
+        verifyAt(2);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(!m_window->alternatePitchAction()->isChecked());
+        QVERIFY(!m_window->isDocumentModified());
+        QVERIFY(m_window->doSwitchToTake(0));
+        verifyAt(0);
+        if (QTest::currentTestFailed()) return;
+
+        // Deleting it goes to the neighbour's
+        QVERIFY(m_window->doDeleteTakeAt(0));
+        verifyAt(2);
+        verifyPlaySourceClean();
+    }
+
+    // With the octaves on, the layer is saved as it always was, under the
+    // name that says how many, and the take adds its semitones again; and
+    // a session with no take yet keeps the transposition as well
+    void transposition_with_octaves_session_round_trip() {
+        makeWindow(FakeAudioIO::Config());
+        openReference(writeWav(tone(lowHz, 1.0)));
+        if (QTest::currentTestFailed()) return;
+
+        m_window->doToggleAlternatePitch();
+        m_window->transposeUpAction()->trigger();
+        QVERIFY(followTrackIsAt(-11));
+        QCOMPARE(m_window->takes()->getTakeCount(), 0);
+
+        QString session = m_dir.filePath("transposed-octaves.ton");
+        QVERIFY(m_window->saveSessionFile(session));
+        reopenSession(session);
+        if (QTest::currentTestFailed()) return;
+
+        QCOMPARE(m_window->takes()->getTakeCount(), 0);
+        QCOMPARE(m_window->takes()->getTransposition(), 1);
+        QCOMPARE(m_window->playSource()->getTransposition(), 1.0);
+        QVERIFY(m_window->alternatePitchAction()->isChecked());
+        QCOMPARE(m_window->alternatePitch()->getOctaves(), -1);
+        QCOMPARE(alternateLayersInDocument(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(followTrackIsAt(-11), 5000);
     }
 
     void alternate_pitch_session_round_trip() {

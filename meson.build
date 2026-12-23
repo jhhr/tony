@@ -1096,6 +1096,7 @@ svapp_files = [
   'svapp/audio/EffectWrapper.cpp',
   'svapp/audio/PlaySpeedRangeMapper.cpp',
   'svapp/audio/TimeStretchWrapper.cpp',
+  'svapp/audio/TransposingReader.cpp',
   'svapp/framework/Document.cpp',
   'svapp/framework/MainWindowBase.cpp',
   'svapp/framework/SVFileReader.cpp',
@@ -1739,6 +1740,7 @@ if system != 'android'
     'main/test/TestTouchGestures.h',
     'main/test/TestCompactLayout.h',
     'main/test/TestTouchMenuStyle.h',
+    'main/test/TestTransposition.h',
   ]
 
   tony_app_test_moc_files = qt.preprocess(

@@ -34,6 +34,9 @@ using std::endl;
 // The layer's object name is this followed by the number of octaves
 static const char *layerNamePrefix = "Alternate Pitch Track ";
 
+// Or it is this, for a layer that shows a transposition alone
+static const char *transposedLayerName = "Transposed Pitch Track";
+
 // Used until the reference has a pitch model to take them from: the
 // step size Analyser::addAnalyses() gives pYIN, and the usual rate
 static const int defaultResolution = 256;
@@ -45,6 +48,8 @@ AlternatePitchTrack::AlternatePitchTrack(QObject *parent) :
     m_pane(nullptr),
     m_layer(nullptr),
     m_octaves(-1),
+    m_octavesOn(false),
+    m_transposition(0),
     m_followed(false)
 {
     // An edit to the reference, or pYIN filling it in, is a burst of
@@ -60,9 +65,11 @@ AlternatePitchTrack::~AlternatePitchTrack()
 }
 
 double
-AlternatePitchTrack::shifted(double hz, int octaves)
+AlternatePitchTrack::shifted(double hz, int octaves, int semitones)
 {
-    return std::ldexp(hz, octaves);
+    double byOctaves = std::ldexp(hz, octaves);
+    if (semitones == 0) return byOctaves;
+    return byOctaves * std::pow(2.0, semitones / 12.0);
 }
 
 QString
@@ -142,6 +149,7 @@ AlternatePitchTrack::adopt(Document *document, Pane *pane)
             continue;
         }
         m_octaves = octaves;
+        m_octavesOn = true;
         takeLayer(document, pane, layer);
         return true;
     }
@@ -169,7 +177,7 @@ AlternatePitchTrack::configureLayer()
 {
     if (!m_layer) return;
 
-    m_layer->setObjectName(layerNameFor(m_octaves));
+    nameLayer();
     m_layer->setPresentationName(tr("Alternate Pitch Track"));
     m_layer->setVerticalScale(TimeValueLayer::AutoAlignScale);
     m_layer->setPlotStyle(TimeValueLayer::PlotPoints);
@@ -180,6 +188,16 @@ AlternatePitchTrack::configureLayer()
     }
 
     applyColour();
+}
+
+void
+AlternatePitchTrack::nameLayer()
+{
+    if (!m_layer) return;
+
+    m_layer->setObjectName(m_octavesOn ? layerNameFor(m_octaves) :
+                           QString(transposedLayerName));
+    m_layer->setSavedInSession(m_octavesOn);
 }
 
 void
@@ -231,6 +249,7 @@ AlternatePitchTrack::layerAboutToBeDeleted(Layer *layer)
     // Someone else's doing, the document being closed for instance
     if (layer && layer == m_layer) {
         m_layer = nullptr;
+        m_octavesOn = false;
         hide();
     }
 }
@@ -273,9 +292,28 @@ AlternatePitchTrack::setOctaves(int octaves)
     if (octaves == m_octaves) return;
     m_octaves = octaves;
     if (m_layer) {
-        m_layer->setObjectName(layerNameFor(m_octaves));
+        nameLayer();
         rebuildNow();
     }
+}
+
+void
+AlternatePitchTrack::setOctavesOn(bool on)
+{
+    if (m_octavesOn == on) return;
+    m_octavesOn = on;
+    if (m_layer) {
+        nameLayer();
+        rebuildNow();
+    }
+}
+
+void
+AlternatePitchTrack::setTransposition(int semitones)
+{
+    if (m_transposition == semitones) return;
+    m_transposition = semitones;
+    rebuildNow();
 }
 
 bool
@@ -334,7 +372,9 @@ AlternatePitchTrack::rebuildNow()
 
     if (!source) return;
 
+    int octaves = (m_octavesOn ? m_octaves : 0);
     for (const Event &e : source->getAllEvents()) {
-        model->add(e.withValue(float(shifted(e.getValue(), m_octaves))));
+        model->add(e.withValue
+                   (float(shifted(e.getValue(), octaves, m_transposition))));
     }
 }

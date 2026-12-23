@@ -18,6 +18,7 @@
 #include "TestTouchGestures.h"
 #include "TestCompactLayout.h"
 #include "TestTouchMenuStyle.h"
+#include "TestTransposition.h"
 #include "TestLyricsLayer.h"
 #include "TestPlotSize.h"
 #include "TestUiChecks.h"
@@ -92,6 +93,12 @@ int main(int argc, char *argv[])
 
     {
         TestSingingAnalysis t;
+        if (runSuite(&t, argc, argv)) ++good;
+        else ++bad;
+    }
+
+    {
+        TestTransposition t;
         if (runSuite(&t, argc, argv)) ++good;
         else ++bad;
     }

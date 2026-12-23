@@ -425,6 +425,15 @@ public:
     QAction *alternatePitchUpAction() { return m_alternatePitchUpAction; }
     QAction *alternatePitchDownAction() { return m_alternatePitchDownAction; }
 
+    // The take's transposition: by the actions the menu and the toolbar
+    // have for it
+    QAction *transposeUpAction() { return m_transposeUpAction; }
+    QAction *transposeDownAction() { return m_transposeDownAction; }
+    QAction *transposeUpOctaveAction() { return m_transposeUpOctaveAction; }
+    QAction *transposeDownOctaveAction() { return m_transposeDownOctaveAction; }
+    QAction *transposeToOriginalAction() { return m_transposeToOriginalAction; }
+    QString transpositionShown() { return m_transpositionLabel->text(); }
+
     // The timed lyrics, and the four menu actions that act on them
     LyricsTrack *lyrics() { return m_lyrics; }
     bool doImportLyricsFrom(QString path) { return importLyricsFrom(path); }

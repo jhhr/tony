@@ -51,12 +51,15 @@ public:
     /**
      * One take: its name, the audio file that holds its singing (empty
      * before its first recording) and the ranges of that file that hold
-     * recorded material.
+     * recorded material; and how many semitones higher (lower, if
+     * negative) than they are the reference and the background music are
+     * played for it, and the pitch to follow is shown.
      */
     struct Take {
         QString name;
         QString audioPath;
         Coverage coverage;
+        int transposition = 0;
     };
 
     typedef std::vector<Take> Takes;
@@ -69,6 +72,28 @@ public:
 
     /// Nothing recorded and nothing to go back to: a new session
     void clear();
+
+    /**
+     * The furthest the music is transposed, in semitones: an octave.
+     * Further off, what Rubber Band returns is up to 17 ms out of time
+     * with what it was given, against 3 ms within five semitones and
+     * about 7 at an octave.
+     */
+    static constexpr int minTransposition = -12;
+    static constexpr int maxTransposition = 12;
+
+    /**
+     * The transposition of the active take.  With no take, the one that
+     * the next take to be made will have, which is what the music is to
+     * be heard at meanwhile.
+     */
+    int getTransposition() const;
+
+    /// Change it, kept within the limits.  The take's singing stays as it is
+    void setTransposition(int semitones);
+
+    /// The transposition for the user to read: "+1", or "0" for none
+    static QString transpositionText(int semitones);
 
     // --- The takes of the session (spec 5.3) ---
 
@@ -95,7 +120,9 @@ public:
     /**
      * Add a take with no audio yet and make it the active one; the
      * return is its name.  With no name given it is called "Take N",
-     * with an N that no take of this session has had.
+     * with an N that no take of this session has had.  It is transposed
+     * as the take that was active is: the music does not change key
+     * because another go at it is wanted.
      */
     QString addTake(QString name = "");
 
@@ -331,6 +358,9 @@ public:
 private:
     Takes m_takes;
     int m_active;
+
+    // For while there is no take to have one
+    int m_transposition;
 
     // Counts the takes this session has named, so that a name is never
     // used twice even after the take that had it has gone
