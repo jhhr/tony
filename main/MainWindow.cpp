@@ -213,6 +213,7 @@ MainWindow::MainWindow(AudioMode audioMode,
     m_showAlternatePitch(nullptr),
     m_alternatePitchUpAction(nullptr),
     m_alternatePitchDownAction(nullptr),
+    m_transposeMenu(nullptr),
     m_transposeUpAction(nullptr),
     m_transposeDownAction(nullptr),
     m_transposeUpOctaveAction(nullptr),
@@ -1517,6 +1518,8 @@ MainWindow::setupTransposeMenu(QMenu *takesMenu)
     // undoable, and leaves the undo history alone
     QMenu *menu = takesMenu->addMenu(tr("&Transpose"));
     menu->setTearOffEnabled(true);
+    menu->menuAction()->setEnabled(false);
+    m_transposeMenu = menu;
 
     auto add = [&](QString text, QString tip, void (MainWindow::*slot)()) {
         QAction *action = new QAction(text, this);
@@ -5135,6 +5138,7 @@ MainWindow::updateTransposeActions()
             semitones + by <= SingingTakes::maxTransposition;
     };
 
+    m_transposeMenu->menuAction()->setEnabled(can);
     m_transposeUpAction->setEnabled(canMoveBy(1));
     m_transposeDownAction->setEnabled(canMoveBy(-1));
     m_transposeUpOctaveAction->setEnabled(canMoveBy(12));

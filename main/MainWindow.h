@@ -574,6 +574,7 @@ protected:
     // transposeTo() alone, which the actions call; wherever another take
     // becomes the active one, or the takes are restored or cleared,
     // syncTransposition() brings the playback and the pane along.
+    QMenu         *m_transposeMenu;
     QAction       *m_transposeUpAction;
     QAction       *m_transposeDownAction;
     QAction       *m_transposeUpOctaveAction;
