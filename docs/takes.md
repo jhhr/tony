@@ -261,7 +261,7 @@ played is in [architecture.md](architecture.md#transposed-playback). The octaves
 alternate pitch track come on top of it, and are the song's, the same for every take.
 
 - **`SingingTakes` holds it**, and keeps it within an octave either way: further off, the
-  music would be heard more than 7 ms out of its time
+  music could be heard more than 7 ms out of its time
   ([recording.md](recording.md#latency)).
 - **`MainWindow::transposeTo()` is the only way the user changes it.** It refuses during a
   recording and while an audio check runs.

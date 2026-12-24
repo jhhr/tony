@@ -49,7 +49,8 @@ holdRubberBand()
     auto stretcher = new RubberBandStretcher
         (44100, 1,
          RubberBandStretcher::OptionProcessRealTime |
-         RubberBandStretcher::OptionEngineFiner);
+         RubberBandStretcher::OptionEngineFiner |
+         RubberBandStretcher::OptionPitchHighConsistency);
 
     // It makes its plans when it first has enough audio for a frame, and
     // that same frame gives its first output: once there is output there

@@ -287,8 +287,9 @@ private slots:
 
     // A take is placed against the music as it is heard, so the music has
     // to stay where it was. The limits are what was measured of Rubber
-    // Band 3.3, rounded up: it is less exact the further it shifts, and
-    // for low notes than for high ones
+    // Band 3.1, 3.3 and 4.0, which are alike, rounded up: it is less exact
+    // the further it shifts, down more than up. Upwards they hold only
+    // with the pitch option that the reader asks for
     void nothing_moves_in_time_data() {
         QTest::addColumn<int>("semitones");
         QTest::addColumn<double>("allowed");
@@ -297,7 +298,7 @@ private slots:
         QTest::newRow("-1") << -1 << 3.0;
         QTest::newRow("1") << 1 << 3.0;
         QTest::newRow("3") << 3 << 4.0;
-        QTest::newRow("12") << 12 << 9.0;
+        QTest::newRow("12") << 12 << 5.0;
     }
 
     void nothing_moves_in_time() {

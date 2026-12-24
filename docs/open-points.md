@@ -263,10 +263,10 @@ The platform's own limits are in [port-android.md](port-android.md#known-limitat
   ([forks.md](forks.md#changes-considered-but-not-made)). Plot Size above 100 % makes the
   pitch layer's paint slower still (pens wider than a pixel).
 - **What transposing the music costs a phone has not been measured.** A stereo track takes
-  11 to 13 % of a core of the cloud machine, so the reference and background music about a
-  quarter of one, on the thread that fills the play source's buffers. On a phone several
-  times slower, two may be more than that thread can keep up with: playback then breaks up,
-  and what a take records after a break is late.
+  7 to 14 % of a core of the cloud machine, the most an octave up, so the reference and
+  background music at most about a quarter of one, on the thread that fills the play
+  source's buffers. On a phone several times slower, two may be more than that thread can
+  keep up with: playback then breaks up, and what a take records after a break is late.
 - **On the phone's bottom toolbar, opened out by its »**, a row can end between a group's
   label and its buttons ("Background:", at the phone's width with Linux's fonts), and 8vb
   and 8va are 21 to 24 px high, less than the buttons with icons: small for a finger.

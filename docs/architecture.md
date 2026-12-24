@@ -290,6 +290,10 @@ source does it (`setTransposition()`); no audio file is written or changed.
   as a jump, and it costs time. `play()` forgets it.
 - **Always Rubber Band's finer engine**, whatever the preference for time-stretching says:
   the faster one gave steady tones 4 to 20 cents off, and this is there to be sung to.
+  **And its `OptionPitchHighConsistency`**, not the default way of going up in pitch: that
+  one is less exact in time, and before Rubber Band 3.2, as the macOS build still has it,
+  gives a wrong start delay for it (an octave up, 28 ms early). It costs more only from a
+  few semitones up.
 - **The buffers are filled 8192 frames at a time**, not all at once: shifting takes a good
   part of the time it plays for, and playback would wait for all of it.
 - **New ring buffers take over from the old ones.** A change of the key, a level, the loop

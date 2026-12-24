@@ -195,8 +195,9 @@ L is the **round trip** plus the **start gap**, both in frames of the recording.
   ([architecture.md](architecture.md#transposed-playback)), and if the first block takes
   longer to be ready, that is in the start gap, as the callback runs with the first block
   that has audio. What is left is how well Rubber Band keeps time: a note that begins out
-  of silence is heard within about 3 ms of its place up to ±5 semitones, and about 7 ms at
-  ±12; a step from one unbroken tone to another within about 9 and 13 ms.
+  of silence is heard within about 3 ms of its place up to ±5 semitones, about 4 ms an
+  octave up and 7 ms an octave down; a step from one unbroken tone to another within about
+  9 ms, and 13 at an octave.
 - L is per take, not per device: each recording measures its start gap afresh. The round
   trip is per device (on Android, per route) and rate. Each start of the stream moves the
   offset between input and output, which the start gap does not see: on the user's PC by
