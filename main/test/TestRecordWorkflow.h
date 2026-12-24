@@ -1277,6 +1277,49 @@ class TestRecordWorkflow : public QObject
         return notes;
     }
 
+    // The stretches of sound in data from "from" on, between silences of
+    // 2 ms or more, and the pitch of each by how often it crosses zero.
+    // Not one to a note where playback runs dry on a slow machine: a note
+    // is then in pieces, which are still as long together. What is too
+    // short to have a pitch is left out
+    struct Stretch { size_t from; size_t to; double hz; };
+    static std::vector<Stretch> stretchesOfSound(const std::vector<float> &data,
+                                                 size_t from) {
+        const size_t silence = size_t(0.002 * rate);
+        const size_t shortest = size_t(0.01 * rate);
+        std::vector<Stretch> stretches;
+        for (size_t i = from; i < data.size(); ) {
+            if (std::fabs(data[i]) < 0.01f) { ++i; continue; }
+            size_t end = i, quiet = 0, first = 0, last = 0;
+            int crossings = 0;
+            size_t at = i;
+            for (; at < data.size() && quiet < silence; ++at) {
+                quiet = (std::fabs(data[at]) < 0.01f ? quiet + 1 : 0);
+                if (quiet == 0) end = at + 1;
+                if (at > i && data[at-1] <= 0.f && data[at] > 0.f) {
+                    if (crossings++ == 0) first = at;
+                    last = at;
+                }
+            }
+            if (end - i >= shortest && crossings > 1) {
+                stretches.push_back({ i, end, (crossings - 1) * rate /
+                                      double(last - first) });
+            }
+            i = at;
+        }
+        return stretches;
+    }
+
+    // For how long there was sound from a frame of the output on
+    size_t soundSince(size_t from) {
+        size_t frames = 0;
+        for (const auto &stretch :
+                 stretchesOfSound(m_window->fake()->getCapturedOutput(0), from)) {
+            frames += stretch.to - stretch.from;
+        }
+        return frames;
+    }
+
     static QString describe(const std::vector<HeardNote> &notes) {
         QStringList list;
         for (const auto &note : notes) {
@@ -1355,8 +1398,9 @@ class TestRecordWorkflow : public QObject
     }
 
     // The song from its start, which "semitones" up is a low tone. What
-    // was heard in the first 0.15 s has to be that, and at once
-    void playTheLowTone(int semitones) {
+    // was heard in the first 0.15 s has to be that, and within a time
+    // that means nothing in sixteen channels: those are there to be slow
+    void playTheLowTone(int semitones, int withinMs = 500) {
         size_t began = 0;
         qint64 waited = 0;
         playFrom(0, began, waited);
@@ -1374,7 +1418,7 @@ class TestRecordWorkflow : public QObject
             QString("at %1 semitones it was heard after %2 ms, the start of "
                     "the song at %3, where playback had stopped at %4")
             .arg(semitones).arg(waited).arg(start).arg(other);
-        QVERIFY2(waited < 500, qPrintable(detail));
+        QVERIFY2(waited < withinMs, qPrintable(detail));
         QVERIFY2(start > 0.5 && other < 0.2 * start, qPrintable(detail));
     }
 
@@ -11941,33 +11985,50 @@ private slots:
             if (QTest::currentTestFailed()) return;
 
             // In the long pause after its one note, to a selection that
-            // begins with the high note
-            waitUntilPlayed(began + size_t(0.3 * rate));
+            // begins with the high note. The note is over later than its
+            // length says where playback runs dry in it
+            QTRY_VERIFY_WITH_TIMEOUT
+                (soundSince(began) > size_t(0.24 * rate), 5000);
+            waitUntilPlayed(playedFrames() + size_t(0.05 * rate));
             if (QTest::currentTestFailed()) return;
             const size_t changed = playedFrames();
             m_window->selectOnly(sv::sv_frame_t(0.6 * rate),
                                  sv::sv_frame_t(1.5 * rate));
-            waitUntilPlayed(changed + size_t(1.3 * rate));
-            if (QTest::currentTestFailed()) return;
-            m_window->doPlay();
 
-            // How long the first note after the change is, up to 5 ms of
-            // silence
-            const auto output = m_window->fake()->getCapturedOutput(0);
-            size_t from = changed;
-            while (from < output.size() &&
-                   std::fabs(output[from]) < 0.01f) ++from;
-            size_t to = from, quiet = 0;
-            while (to < output.size() && quiet < size_t(0.005 * rate)) {
-                quiet = (std::fabs(output[to++]) < 0.01f ? quiet + 1 : 0);
+            // How long the high note is, up to the low one after it
+            const double between = transposed(std::sqrt(lowHz * highHz),
+                                              semitones);
+            double ms = 0.0, hz = 0.0;
+            QString heard;
+            bool whole = false;
+            QElapsedTimer waited;
+            waited.start();
+            while (!whole && waited.elapsed() < 8000) {
+                QTest::qWait(100);
+                const auto output = m_window->fake()->getCapturedOutput(0);
+                double frames = 0.0, longest = 0.0;
+                heard = QString("at %1 semitones, after the change:")
+                    .arg(semitones);
+                for (const auto &stretch : stretchesOfSound(output, changed)) {
+                    const double length = double(stretch.to - stretch.from);
+                    heard += QString(" %1 Hz for %2 ms;")
+                        .arg(stretch.hz).arg(1000.0 * length / rate);
+                    if (stretch.hz > between) {
+                        frames += length;
+                        if (length > longest) {
+                            longest = length;
+                            hz = loudestHz(output, double(stretch.from) / rate +
+                                           0.02);
+                        }
+                    } else if (frames > 0.0) {
+                        whole = true;
+                        break;
+                    }
+                }
+                ms = 1000.0 * frames / rate;
             }
-            const double ms = 1000.0 * double(to - from - quiet) / rate;
-            const double hz = loudestHz(output, double(from) / rate + 0.03);
-            const QString heard =
-                QString("at %1 semitones a note of %2 Hz was heard for %3 ms, "
-                        "%4 ms after the change")
-                .arg(semitones).arg(hz).arg(ms)
-                .arg(1000.0 * double(from - changed) / rate);
+            m_window->doPlay();
+            QVERIFY2(whole, qPrintable(heard));
             QVERIFY2(std::fabs(TestSignals::centsBetween
                                (hz, transposed(highHz, semitones))) < 20.0,
                      qPrintable(heard));
@@ -12116,7 +12177,7 @@ private slots:
         if (QTest::currentTestFailed()) return;
         m_window->doPlay();
         QVERIFY(!m_window->playSource()->isPlaying());
-        playTheLowTone(1);
+        playTheLowTone(1, 3000);
     }
 
     // On a machine that is slow at transposing, playback goes on in the

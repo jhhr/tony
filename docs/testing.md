@@ -293,7 +293,10 @@ slashes: the backslash of a Windows path would start an escape in the C string.
   note came and at what pitch; `largestJump()` finds a break in a steady tone.
   `TestMainWindow` has `loopOver()`, `selectOnly()` and `setLooping()`.
   **`openInSixteenChannels()` makes any machine slow at transposing**, for what only shows
-  on a slow one: buffers that run dry, or a stop before a change is heard.
+  on a slow one: buffers that run dry, or a stop before a change is heard. A slower one
+  (CI's) cannot keep up with them at all: playback stalls, a note comes in pieces and is
+  over late. So such a test asks for no time, waits until the note before is over, and
+  adds the pieces up (`stretchesOfSound()`).
 - A **dialog watchdog**: a 50 ms timer closes any modal dialog and records it, and
   `cleanup()` fails the test for one that was not expected. Check Input Level's dialog is
   an exception: its tests open it, drive it and close it; so is Configure Hotkeys'.
