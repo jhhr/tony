@@ -270,8 +270,9 @@ deploy/linux/ci-local.sh all               # Linux, then Android
   failed, as the workflow's steps do. `--quick` runs the core and app suites in one
   process per core instead, half of `run-tests.sh`'s default, to load the machine less:
   the tests that share a process are then others ([testing.md](testing.md#running)).
-  Expect `live_dots_under_the_cursor` to fail here either way
-  ([testing.md](testing.md#running)).
+  Expect `calibrate_audio_small_during_a_check` to fail here: with Qt 6.4 in a cloud
+  session the line in the status bar comes out wider than half the window. It passes on
+  CI's runner, and why the two differ has not been looked into.
 - **`android`** runs `deploy/android/`'s five scripts in the workflow's order. The first
   run in a session builds Qt for Android and the C libraries into `/opt/android`, which
   the environment's snapshot cannot hold: about 25 minutes more.

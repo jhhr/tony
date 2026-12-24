@@ -74,6 +74,7 @@
 #include <QToolButton>
 
 #include <cmath>
+#include <limits>
 #include <functional>
 #include <map>
 #include <set>
@@ -722,11 +723,19 @@ private slots:
         startTake();
         if (QTest::currentTestFailed()) return;
 
-        // The most the newest dot may trail the cursor by: the latency of
-        // the device, YIN's window and the delivery of the dots, with room
-        // to spare. A dot a whole latency out, or one at the take's own
-        // frame rather than the song's, is far more than this
-        const sv::sv_frame_t lag = frames(0.3);
+        // How far the newest dot trails the cursor, less the take's start
+        // gap: the cursor runs from when the recording began, the dots are
+        // placed from when the reference was heard. How long playback took
+        // to start is no matter of the dots, and it is 150 to 240 ms with
+        // Ubuntu's Qt 6.4 (docs/testing.md). What is left is the latency of
+        // the device, YIN's window and the delivery of the dots, about a
+        // tenth of a second, and as much again is to spare; the delivery
+        // goes by timers, so more where they run late, up to 0.3 s. A dot a
+        // whole latency out, or one at the take's own frame rather than
+        // the song's, is far more than this
+        auto mostBehind = [](double late) {
+            return frames(std::min(0.3, 0.1 + 0.1 * late));
+        };
         sv::Pane *pane = pane0();
         QElapsedTimer timer;
         timer.start();
@@ -742,7 +751,7 @@ private slots:
         int pages = 0, looked = 0;
         int firstPageStart = -1;
         bool sawFirstDots = false;
-        sv::sv_frame_t worstLag = 0;
+        sv::sv_frame_t worstOver = std::numeric_limits<sv::sv_frame_t>::lowest();
         QString worst;
 
         while (timer.elapsed() < 3000) {
@@ -788,20 +797,26 @@ private slots:
                                         "frame %2, ahead of the cursor at %3")
                                 .arg(timer.elapsed()).arg(newest)
                                 .arg(cursor)));
-            if (cursor - newest > worstLag) {
-                worstLag = cursor - newest;
+            const sv::sv_frame_t gap = m_window->takeLatency().startGap;
+            const sv::sv_frame_t behind = cursor - newest - gap;
+            if (behind - mostBehind(late) > worstOver) {
+                worstOver = behind - mostBehind(late);
                 sv::sv_frame_t inModel = -1;
                 if (auto model = sv::ModelById::getAs<sv::SparseTimeValueModel>
                     (m_window->realtimeModelId())) {
                     auto all = model->getAllEvents();
                     if (!all.empty()) inModel = all.back().getFrame();
                 }
+                auto ms = [](sv::sv_frame_t f) {
+                    return QString::number(double(f) * 1000.0 / rate, 'f', 0);
+                };
                 worst = QString("%1 ms into the take the newest dot drawn is "
-                                "%2 ms behind the cursor; the newest in the "
-                                "model is %3 ms behind it")
-                    .arg(timer.elapsed())
-                    .arg(double(cursor - newest) * 1000.0 / rate, 0, 'f', 0)
-                    .arg(double(cursor - inModel) * 1000.0 / rate, 0, 'f', 0);
+                                "%2 ms behind the cursor, and the newest in "
+                                "the model %3 ms, besides a start gap of %4 "
+                                "ms; at most %5 ms was expected")
+                    .arg(timer.elapsed()).arg(ms(behind))
+                    .arg(ms(cursor - inModel - gap)).arg(ms(gap))
+                    .arg(ms(mostBehind(late)));
             }
 
             // The first dots of the take are at P, where the singing began
@@ -823,7 +838,7 @@ private slots:
                  "whether the pane follows it was not seen");
         saveWindowShot("during");
         qInfo("%s", qPrintable(worst));
-        QVERIFY2(worstLag <= lag, qPrintable(worst));
+        QVERIFY2(worstOver <= 0, qPrintable(worst));
 
         // The dots stay until the take's pitch track is there, which is
         // drawn over the same place in the same orange: at no moment is

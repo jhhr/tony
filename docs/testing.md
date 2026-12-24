@@ -137,14 +137,15 @@ slashes: the backslash of a Windows path would start an escape in the C string.
   session `deploy/linux/ci-local.sh` runs the Linux and Android jobs
   ([building.md](building.md#the-ci-jobs-in-a-cloud-session)), and on the Windows machine
   `build.bat test` runs the Windows job's suites, the app suite in one process.
-- **With Ubuntu's Qt 6.4 the live dots trail the cursor by about 200 ms more** than with
-  Qt 6.11: `live_dots_under_the_cursor` measured 333 to 357 ms in a cloud session, alone
-  and unloaded, against its 300 ms, where Qt 6.11 gives 114 to 125 ms in a release build
-  as in `debugoptimized`. On both, the log's once-a-second live-dots line has the tracker
-  and the dots handed over within 10 ms of the frames received; the extra shows between
-  the frames written and the newest dot in the pane's model. The test passes on CI's
-  Linux runner, so in a cloud session it fails in the local Linux job only. Why Qt 6.4
-  adds the time is not known.
+- **With Ubuntu's Qt 6.4 the reference starts 150 to 240 ms into a take**, against 10 to
+  35 ms with Qt 6.11, so the cursor, which runs from when the recording began, is that much
+  further ahead of the live dots. The dots themselves are as prompt. Starting a take waits
+  about three times for the play source to fill its buffers, 3 s of audio at once with its
+  mutex held, and there the pitch track's tone (`ContinuousSynth`) takes 60 ms instead of
+  8: something on that thread leaves the upper halves of the AVX registers in use, and SSE
+  code runs slowly until they are cleared (a `vzeroupper` before it gave Qt 6.11's times).
+  `live_dots_under_the_cursor` therefore takes the start gap off what it measures. A test
+  that times something from the start of a take should do the same.
 - **CI's macOS runs timers and sleeps late**: a 20 ms `QTimer` fired every 60 to 67 ms and
   a 5.8 ms sleep took about 30. A test that needs something to have happened a number of
   times waits for it (`QTRY_*`), and one that checks what was timed checks it against its
