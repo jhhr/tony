@@ -1759,6 +1759,7 @@ if system != 'android'
     'main/test/TestRecordWorkflow.h',
     'main/test/TestLyricsLayer.h',
     'main/test/TestPlotSize.h',
+    'main/test/TestDisplayRatio.h',
     'main/test/TestUiChecks.h',
     'main/test/TestAudioCheck.h',
     'main/test/TestTouchGestures.h',

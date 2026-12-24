@@ -150,6 +150,14 @@ gitignored. Pass the directory as the search path explicitly, or use `grep -rn` 
 
 ### svgui
 
+- `Layer::setDisplayRatio()`: a layer's frequencies shown as so many times what they are,
+  for music that is played transposed, with its model as it is. The view applies it to the
+  scale it gives a layer to place its values by
+  (`getEffectiveVerticalExtentsForLayer()`), so drawing, finding what is under the pointer
+  and dragging all go by it, and the scale that is painted does not move. The time-value
+  and flexi-note layers write and take in values as they are shown, and the spectrogram,
+  which places its bins itself, does as they do. It is not saved with the layer. Why it is
+  there: [architecture.md](architecture.md#smaller-features).
 - `ViewManager`: `checkPlayStatus` timer 500 ms → 20 ms, so the cursor keeps up with the
   live dots.
 - `ViewManager::setRecordStartFrame()` / `getRecordStartFrame()`: while recording, the

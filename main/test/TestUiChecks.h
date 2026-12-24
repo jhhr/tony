@@ -1959,6 +1959,105 @@ private slots:
         QVERIFY(countAbove(grabPane(), 0, image.width(), isFaded) > 0);
     }
 
+    // The music transposed: the pitch track, the notes and the spectrogram
+    // are all drawn where the pane's scale has the pitch that is heard,
+    // and so stay on one another, and nothing is left where they were
+    void music_is_drawn_where_it_is_heard() {
+        makeWindow(FakeAudioIO::Config());
+        if (QTest::currentTestFailed()) return;
+        const double hz = 330.0;
+        openReference(writeWav(TestSignals::sine(hz, rate, int(3 * rate),
+                                                 0.5)));
+        if (QTest::currentTestFailed()) return;
+        showSeconds(0.0, 3.0);
+
+        // One at a time, so that what is dark in the pane is that
+        sv::Pane *pane = pane0();
+        Analyser *music = m_window->analyser();
+        const std::vector<Analyser::Component> shown {
+            Analyser::Spectrogram, Analyser::PitchTrack, Analyser::Notes };
+        auto showOnly = [&](Analyser::Component only) {
+            music->getLayer(Analyser::Audio)->showLayer(pane, false);
+            for (auto c : shown) {
+                music->getLayer(c)->showLayer(pane, c == only);
+            }
+        };
+
+        // How much darker than the pane is on the whole it is around the
+        // row of a frequency, and where the middle of that is
+        const int x = pane->getXForFrame(sv::sv_frame_t(1.5 * rate));
+        struct Dark { double by; double row; };
+        auto darkAt = [&](double at) {
+            const QImage image = grabPane();
+            const double row = pane->getEffectiveVerticalExtents("Hz")
+                .getCoordForValue(pane, at);
+            double sum = 0.0, weighted = 0.0, darkest = 0.0;
+            for (int y = std::max(0, int(row) - 14);
+                 y < std::min(image.height(), int(row) + 15); ++y) {
+                const double dark = 255 - qGray(image.pixel(x, y));
+                sum += dark;
+                weighted += dark * y;
+                darkest = std::max(darkest, dark);
+            }
+            return Dark { darkest, sum > 0.0 ? weighted / sum - row : 1000.0 };
+        };
+
+        // The numbers and the piano along the left, which the spectrogram
+        // paints: they are of what is heard, and do not move
+        QImage scaleAtNone;
+        auto scaleShown = [&]() { return grabPane().copy(0, 0, 45, 400); };
+
+        for (int semitones : { 0, 5, -7 }) {
+            while (m_window->takes()->getTransposition() < semitones) {
+                m_window->transposeUpAction()->trigger();
+            }
+            while (m_window->takes()->getTransposition() > semitones) {
+                m_window->transposeDownAction()->trigger();
+            }
+            const double heard = hz * std::pow(2.0, semitones / 12.0);
+            for (auto c : shown) {
+                showOnly(c);
+                Dark there { 0.0, 0.0 };
+                // The spectrogram is painted a part at a time
+                for (int i = 0; i < 50 && there.by < 80.0; ++i) {
+                    QTest::qWait(40);
+                    there = darkAt(heard);
+                }
+                const QString detail =
+                    QString("component %1 at %2 semitones: %3 dark, %4 rows "
+                            "off").arg(int(c)).arg(semitones).arg(there.by)
+                    .arg(there.row);
+                QVERIFY2(there.by >= 80.0 && std::fabs(there.row) < 3.0,
+                         qPrintable(detail));
+                if (semitones != 0) {
+                    QVERIFY2(darkAt(hz).by < 0.5 * there.by,
+                             qPrintable("still where it was: " + detail));
+                }
+            }
+
+            // And what the spectrogram says under the pointer
+            const double row = pane->getEffectiveVerticalExtents("Hz")
+                .getCoordForValue(pane, heard);
+            QPoint at(x, int(row));
+            const QString text = music->getLayer(Analyser::Spectrogram)
+                ->getFeatureDescription(pane, at);
+            const double said = text.section("Bin Frequency:", 1)
+                .trimmed().section(' ', 0, 0).toDouble();
+            QVERIFY2(std::fabs(said / heard - 1.0) < 0.03, qPrintable(text));
+
+            for (auto c : shown) music->getLayer(c)->showLayer(pane, true);
+            QTest::qWait(200);
+            if (semitones == 0) {
+                scaleAtNone = scaleShown();
+                QVERIFY(countAbove(scaleAtNone, 0, 45, [](QRgb p) {
+                    return qGray(p) < 100; }) > 200);
+            } else {
+                QVERIFY2(scaleShown() == scaleAtNone, "the scale has moved");
+            }
+            saveShot(QString("at%1").arg(semitones), grabPane());
+        }
+    }
+
     // The toolbar's Transpose group: its buttons show their signs, and
     // stay under the pointer whatever the value between them
     void transpose_buttons_stay_put() {

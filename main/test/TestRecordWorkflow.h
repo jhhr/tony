@@ -52,6 +52,7 @@
 #include "view/PaneStack.h"
 #include "view/ViewManager.h"
 #include "layer/Layer.h"
+#include "layer/SpectrogramLayer.h"
 #include "layer/ColourDatabase.h"
 #include "layer/SingleColourLayer.h"
 #include "layer/TimeValueLayer.h"
@@ -80,6 +81,7 @@
 #include <QProgressDialog>
 #include <QObject>
 #include <QtTest>
+#include <QSignalSpy>
 #include <QAbstractButton>
 #include <QAction>
 #include <QActionGroup>
@@ -1422,26 +1424,66 @@ class TestRecordWorkflow : public QObject
         QVERIFY2(start > 0.5 && other < 0.2 * start, qPrintable(detail));
     }
 
-    // The follow track is the reference's, note for note, that many
-    // semitones from it
-    bool followTrackIsAt(int semitones) {
-        auto alt = pitchEvents(m_window->alternatePitch()->getLayer());
-        auto ref = pitchEvents(m_window->analyser());
-        if (ref.empty() || alt.size() != ref.size()) return false;
-        for (size_t i = 0; i < ref.size(); ++i) {
-            if (alt[i].getFrame() != ref[i].getFrame()) return false;
-            double want = transposed(ref[i].getValue(), semitones);
-            if (std::fabs(alt[i].getValue() - want) > 0.01) return false;
+    // What the pane shows of the reference is drawn as high as it is
+    // heard, that many semitones from the pitch it has, and so is the
+    // alternate pitch track where there is one. The singing is not
+    QString notShownAt(int semitones) {
+        const double ratio = transposed(1.0, semitones);
+        sv::Pane *pane = m_window->paneStack()->getPane(0);
+        const sv::CoordinateScale scale = pane->getEffectiveVerticalExtents("Hz");
+        auto rowIn = [&](sv::Layer *layer, double hz) {
+            return pane->getEffectiveVerticalExtentsForLayer(layer)
+                .getCoordForValue(pane, hz);
+        };
+
+        Analyser *a = m_window->analyser();
+        std::vector<sv::Layer *> music {
+            a->getLayer(Analyser::PitchTrack), a->getLayer(Analyser::Notes) };
+        if (auto alternate = m_window->alternatePitch()->getLayer()) {
+            music.push_back(alternate);
         }
-        return true;
+        for (sv::Layer *layer : music) {
+            if (!layer) return "a layer of the reference is missing";
+            const double off = rowIn(layer, 220.0) -
+                scale.getCoordForValue(pane, 220.0 * ratio);
+            if (std::fabs(off) > 0.01) {
+                return QString("%1 is drawn %2 pixels off, at a ratio of %3")
+                    .arg(layer->getLayerPresentationName()).arg(off)
+                    .arg(layer->getDisplayRatio());
+            }
+        }
+        auto spectrogram = qobject_cast<sv::SpectrogramLayer *>
+            (a->getLayer(Analyser::Spectrogram));
+        if (!spectrogram) return "there is no spectrogram";
+        if (std::fabs(spectrogram->getYForFrequency(pane, 220.0) -
+                      scale.getCoordForValue(pane, 220.0 * ratio)) > 0.01) {
+            return "the spectrogram is not with them";
+        }
+        // Which a zoom of the range by touch keeps in view
+        std::vector<double> onShow, held;
+        a->getPitchOnShow(0, sv::sv_frame_t(0.5 * rate), onShow);
+        for (const auto &e : eventsBetween(pitchEvents(a), 0,
+                                           sv::sv_frame_t(0.5 * rate))) {
+            held.push_back(e.getValue());
+        }
+        if (onShow.empty() || held.empty() ||
+            std::fabs(onShow[0] / held[0] - ratio) > 0.001) {
+            return "the pitch on show is given at another pitch";
+        }
+        if (Analyser *singing = m_window->analyser2()) {
+            for (Analyser::Component c : { Analyser::PitchTrack,
+                                           Analyser::Notes }) {
+                sv::Layer *layer = singing->getLayer(c);
+                if (layer && layer->getDisplayRatio() != 1.0) {
+                    return "the singing is moved";
+                }
+            }
+        }
+        return "";
     }
 
-    int transposedLayersInDocument() {
-        int n = 0;
-        for (sv::Layer *layer : m_window->document()->getLayers()) {
-            if (layer->objectName() == "Transposed Pitch Track") ++n;
-        }
-        return n;
+    int layersInDocument() {
+        return int(m_window->document()->getLayers().size());
     }
 
     int alternateLayersInDocument() {
@@ -12402,9 +12444,10 @@ private slots:
                             .arg(lowOff).arg(highOff)));
     }
 
-    // There is a track to follow for a transposition alone, for octaves
-    // alone, and for both at once
-    void transposition_moves_the_pitch_to_follow() {
+    // The reference's pitch and notes, and the spectrogram under them, are
+    // shown as high as they are heard, and there is no layer more for it.
+    // What they hold stays in the song's key
+    void transposition_moves_what_is_shown_of_the_music() {
         FakeAudioIO::Config config;
         config.input = tone(highHz, 3.0);
         makeWindow(config);
@@ -12412,45 +12455,46 @@ private slots:
         openReference(writeWav(tone(lowHz, 1.0)));
         if (QTest::currentTestFailed()) return;
 
+        Analyser *music = m_window->analyser();
         AlternatePitchTrack *alt = m_window->alternatePitch();
         QVERIFY(m_window->transposeUpAction()->isEnabled());
         QVERIFY(!m_window->transposeToOriginalAction()->isEnabled());
-        QVERIFY(!alt->isShown());
         QCOMPARE(m_window->transpositionShown(), QString("0"));
+        QCOMPARE(notShownAt(0), QString());
+        const auto pitch = pitchEvents(music);
+        const auto notes = noteEvents(music->getLayer(Analyser::Notes));
+        const int layers = layersInDocument();
+        QVERIFY(!pitch.empty() && !notes.empty());
         m_window->discardModifications();
 
         m_window->transposeUpAction()->trigger();
         QVERIFY(m_window->isDocumentModified());
         QCOMPARE(m_window->transpositionShown(), QString("+1"));
+        QCOMPARE(notShownAt(1), QString());
+        QVERIFY(!alt->isShown());
+        QCOMPARE(layersInDocument(), layers);
+
+        // The octaves come on top, in a track of their own
+        m_window->doToggleAlternatePitch();
         QVERIFY(alt->isShown());
-        QVERIFY(followTrackIsAt(1));
-        QCOMPARE(colourOf(alt->getLayer()), colourNamed("Faded Brown"));
-        QVERIFY(!alt->getLayer()->getPlayParameters()->isPlayAudible());
-        // The octaves are still the user's to switch on
-        QVERIFY(!m_window->alternatePitchAction()->isChecked());
-        QVERIFY(!m_window->alternatePitchDownAction()->isEnabled());
-
-        m_window->doToggleAlternatePitch();
-        QVERIFY(m_window->alternatePitchAction()->isChecked());
-        QVERIFY(followTrackIsAt(-11));
-        QCOMPARE(transposedLayersInDocument(), 0);
+        QVERIFY(alternateMatchesReference());
+        QCOMPARE(notShownAt(1), QString());
+        m_window->transposeDownAction()->trigger();
+        m_window->transposeDownAction()->trigger();
+        QCOMPARE(notShownAt(-1), QString());
         m_window->doStepAlternatePitch(true);
-        QVERIFY(followTrackIsAt(13));
-        m_window->transposeDownAction()->trigger();
-        m_window->transposeDownAction()->trigger();
-        QVERIFY(followTrackIsAt(11));
-
-        // It is what is sung to, in place of the reference's own
+        QVERIFY(alternateMatchesReference());
+        QCOMPARE(notShownAt(-1), QString());
         m_window->doToggleAlternatePitch();
-        QVERIFY(followTrackIsAt(-1));
+        QVERIFY(!alt->isShown());
+
+        // The reference is what is sung to, and stays on show
         sv::Pane *pane = m_window->paneStack()->getPane(0);
-        sv::Layer *reference =
-            m_window->analyser()->getLayer(Analyser::PitchTrack);
-        QVERIFY(!reference->isLayerDormant(pane));
+        sv::Layer *reference = music->getLayer(Analyser::PitchTrack);
         startTake();
         if (QTest::currentTestFailed()) return;
-        QCOMPARE(colourOf(alt->getLayer()), colourNamed("Dark Brown"));
-        QVERIFY(reference->isLayerDormant(pane));
+        QVERIFY(!reference->isLayerDormant(pane));
+        QCOMPARE(notShownAt(-1), QString());
         // Not to be moved under the singer
         for (QAction *action : { m_window->transposeUpAction(),
                                  m_window->transposeDownAction(),
@@ -12461,7 +12505,7 @@ private slots:
         waitForSomethingRecorded();
         stopTake();
         if (QTest::currentTestFailed()) return;
-        QVERIFY(!reference->isLayerDormant(pane));
+        QCOMPARE(notShownAt(-1), QString());
 
         // The key is free to change with singing in the take, which stays
         // as it is
@@ -12469,8 +12513,7 @@ private slots:
         QVERIFY(m_window->transposeToOriginalAction()->isEnabled());
         m_window->transposeToOriginalAction()->trigger();
         QCOMPARE(m_window->playSource()->getTransposition(), 0.0);
-        QVERIFY(!alt->isShown());
-        QCOMPARE(transposedLayersInDocument(), 0);
+        QCOMPARE(notShownAt(0), QString());
         verifyTakeMatches(before);
         if (QTest::currentTestFailed()) return;
 
@@ -12478,8 +12521,65 @@ private slots:
         m_window->transposeUpAction()->trigger();
         QVERIFY(undoOnce() != "");
         QCOMPARE(m_window->takes()->getTransposition(), 1);
-        QVERIFY(followTrackIsAt(1));
+        QCOMPARE(notShownAt(1), QString());
+
+        QCOMPARE(pitchEvents(music), pitch);
+        QCOMPARE(noteEvents(music->getLayer(Analyser::Notes)), notes);
         verifyPlaySourceClean();
+    }
+
+    // Layers that come while the music is transposed: the reference
+    // analysed again, and the candidates of a region outlined in it. That
+    // region is of the song as it is, whatever it is shown as
+    void an_analysis_while_transposed_is_shown_with_it() {
+        makeWindow(FakeAudioIO::Config());
+        openReference(writeWav(tone(lowHz, 2.0)));
+        if (QTest::currentTestFailed()) return;
+        Analyser *music = m_window->analyser();
+        for (int i = 0; i < 4; ++i) m_window->transposeUpAction()->trigger();
+
+        sv::Layer *replaced = music->getLayer(Analyser::PitchTrack);
+        m_window->doAnalyseNow();
+        QTRY_VERIFY_WITH_TIMEOUT(analysed(music), 30000);
+        QVERIFY(music->getLayer(Analyser::PitchTrack) != replaced);
+        QCOMPARE(notShownAt(4), QString());
+        auto pitch = pitchEvents(music);
+        const double hz = medianHz(eventsBetween(pitch, sv::sv_frame_t(0.5 * rate),
+                                                 sv::sv_frame_t(1.5 * rate)));
+        QVERIFY2(std::fabs(TestSignals::centsBetween(hz, lowHz)) < 20.0,
+                 qPrintable(QString("%1 Hz").arg(hz)));
+
+        // Outlined around the pitch where it is seen, up and down by two
+        // semitones: it is found there, at the pitch the song has it
+        sv::Pane *pane = m_window->paneStack()->getPane(0);
+        pane->resize(1000, 500); // the window is not on the screen
+        const sv::CoordinateScale scale = pane->getEffectiveVerticalExtents("Hz");
+        const int top = int(scale.getCoordForValue(pane, transposed(lowHz, 6)));
+        const int bottom = int(scale.getCoordForValue(pane,
+                                                      transposed(lowHz, 2)));
+        const int left = pane->getXForFrame(sv::sv_frame_t(0.5 * rate));
+        const int right = pane->getXForFrame(sv::sv_frame_t(1.5 * rate));
+        QVERIFY2(top > 0 && bottom > top + 4 && right > left,
+                 qPrintable(QString("%1 to %2, %3 to %4").arg(left).arg(right)
+                            .arg(top).arg(bottom)));
+        QSignalSpy ready(music, &Analyser::pitchCandidatesReady);
+        emit pane->regionOutlined(QRect(left, top, right - left, bottom - top));
+        QTRY_VERIFY_WITH_TIMEOUT(ready.count() > 0, 30000);
+
+        int candidates = 0;
+        for (int i = 0; i < pane->getLayerCount(); ++i) {
+            sv::Layer *layer = pane->getLayer(i);
+            if (layer->getLayerPresentationName() != "candidate") continue;
+            ++candidates;
+            QCOMPARE(layer->getDisplayRatio(), transposed(1.0, 4));
+            auto model = sv::ModelById::getAs<sv::SparseTimeValueModel>
+                (layer->getModel());
+            QVERIFY(model);
+            const double found = medianHz(model->getAllEvents());
+            QVERIFY2(std::fabs(TestSignals::centsBetween(found, lowHz)) < 20.0,
+                     qPrintable(QString("%1 Hz").arg(found)));
+        }
+        QVERIFY2(candidates > 0, "nothing was found in the region");
     }
 
     void transposition_stops_at_an_octave() {
@@ -12489,7 +12589,7 @@ private slots:
 
         m_window->transposeUpOctaveAction()->trigger();
         QCOMPARE(m_window->takes()->getTransposition(), 12);
-        QVERIFY(followTrackIsAt(12));
+        QCOMPARE(notShownAt(12), QString());
         QVERIFY(!m_window->transposeUpAction()->isEnabled());
         QVERIFY(!m_window->transposeUpOctaveAction()->isEnabled());
         QVERIFY(m_window->transposeDownOctaveAction()->isEnabled());
@@ -12506,7 +12606,6 @@ private slots:
         makeWindow(config);
         openReference(writeWav(tone(lowHz, 1.5)));
         if (QTest::currentTestFailed()) return;
-        AlternatePitchTrack *alt = m_window->alternatePitch();
 
         take(600);
         if (QTest::currentTestFailed()) return;
@@ -12523,10 +12622,7 @@ private slots:
                      double(semitones));
             QCOMPARE(m_window->transpositionShown(),
                      SingingTakes::transpositionText(semitones));
-            QCOMPARE(alt->isShown(), semitones != 0);
-            if (semitones != 0) {
-                QTRY_VERIFY_WITH_TIMEOUT(followTrackIsAt(semitones), 5000);
-            }
+            QCOMPARE(notShownAt(semitones), QString());
         };
 
         verifyAt(2);
@@ -12553,8 +12649,6 @@ private slots:
         QCOMPARE(int(wavsIn(TakesFile::takesFolder(session)).size()), 2);
         QByteArray document = sessionDocument(session);
         QCOMPARE(int(document.count("transpose=\"2\"")), 1);
-        QVERIFY2(!document.contains("Transposed Pitch Track"),
-                 "the session holds the layer that the take brings back");
 
         // Nothing of it stays for the next song
         m_window->doCloseSession();
@@ -12579,9 +12673,9 @@ private slots:
         verifyPlaySourceClean();
     }
 
-    // With the octaves on, the layer is saved as it always was, under the
-    // name that says how many, and the take adds its semitones again; and
-    // a session with no take yet keeps the transposition as well
+    // With the octaves on, their layer is saved as it always was, in the
+    // song's key, and is shown in the take's again; and a session with no
+    // take yet keeps the transposition as well
     void transposition_with_octaves_session_round_trip() {
         makeWindow(FakeAudioIO::Config());
         openReference(writeWav(tone(lowHz, 1.0)));
@@ -12589,7 +12683,8 @@ private slots:
 
         m_window->doToggleAlternatePitch();
         m_window->transposeUpAction()->trigger();
-        QVERIFY(followTrackIsAt(-11));
+        QVERIFY(alternateMatchesReference());
+        QCOMPARE(notShownAt(1), QString());
         QCOMPARE(m_window->takes()->getTakeCount(), 0);
 
         QString session = m_dir.filePath("transposed-octaves.ton");
@@ -12603,7 +12698,8 @@ private slots:
         QVERIFY(m_window->alternatePitchAction()->isChecked());
         QCOMPARE(m_window->alternatePitch()->getOctaves(), -1);
         QCOMPARE(alternateLayersInDocument(), 1);
-        QTRY_VERIFY_WITH_TIMEOUT(followTrackIsAt(-11), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(alternateMatchesReference(), 5000);
+        QCOMPARE(notShownAt(1), QString());
     }
 
     // Undone back to where it was saved, a session has nothing to save --

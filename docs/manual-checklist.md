@@ -328,8 +328,10 @@ Not tried yet.
     - Record a take at +1 and play it back: it lines up with the music as takes in the
       song's own key do, and the voice sounds as it was sung. Switch between it and a take
       at 0: the music follows. Save, close and open the session: each take has its key.
-    - The brown track is the pitch to sing, and the black one stays where the song is: is
-      that clear when not recording? While recording the black one is out of sight.
+    - The black pitch track, the notes and the spectrogram move up and down with the
+      music, and the scale along the left stays: do they show what you hear, in each take
+      as you switch between two in different keys? Drag a note and outline a region with
+      Shift held, transposed: both act on what is under the pointer.
 
 ## 4. Lyrics
 

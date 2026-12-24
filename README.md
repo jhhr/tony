@@ -190,16 +190,16 @@ Following the reference
  * transposing the music to a key that suits you: − and + after "Transpose:" in
    the toolbar, or Takes -> Transpose, play the reference and the background
    music a semitone lower or higher at a time, up to an octave either way, at
-   the same speed. The pitch to follow moves with them: a brown track like the
-   alternate one, which likewise takes the reference's place as you record.
-   Your singing is always played as you sang it, and on the screen the
-   reference's own pitch track, its notes and the spectrogram stay in the
-   song's key
+   the same speed. The reference's pitch track, its notes and the spectrogram
+   are shown as high as you hear them. Your singing is always played and shown
+   as you sang it
     * the key is kept with the take, and saved with the session: one take can
       be in the song's own key and the next two semitones up, and switching
       between them switches the music too. A new take begins in the key of the
       one before it
-    * no audio file is changed or written: the music is transposed as it plays
+    * no audio file is changed or written, and nor is the pitch track: the music
+      is transposed as it plays, and the track as it is drawn. Notes and pitches
+      can be edited as ever meanwhile, and what is exported is in the song's key
     * it can be changed at any time but while recording, in a take that has
       singing in it as well. Undo does not change it back; Takes -> Transpose
       -> Original Key does

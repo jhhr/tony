@@ -53,7 +53,7 @@ public:
      * before its first recording) and the ranges of that file that hold
      * recorded material; and how many semitones higher (lower, if
      * negative) than they are the reference and the background music are
-     * played for it, and the pitch to follow is shown.
+     * played for it, and the reference's pitch track and notes shown.
      */
     struct Take {
         QString name;

@@ -1540,20 +1540,20 @@ MainWindow::setupTransposeMenu(QMenu *takesMenu)
 
     m_transposeUpAction = add
         (tr("&Up a Semitone"),
-         tr("Transpose the music, and the pitch to follow, up a semitone for this take"),
+         tr("Transpose the music, with its pitch track and notes, up a semitone for this take"),
          &MainWindow::transposeUp);
     m_transposeDownAction = add
         (tr("&Down a Semitone"),
-         tr("Transpose the music, and the pitch to follow, down a semitone for this take"),
+         tr("Transpose the music, with its pitch track and notes, down a semitone for this take"),
          &MainWindow::transposeDown);
     menu->addSeparator();
     m_transposeUpOctaveAction = add
         (tr("Up an &Octave"),
-         tr("Transpose the music, and the pitch to follow, up an octave for this take"),
+         tr("Transpose the music, with its pitch track and notes, up an octave for this take"),
          &MainWindow::transposeUpOctave);
     m_transposeDownOctaveAction = add
         (tr("Down an O&ctave"),
-         tr("Transpose the music, and the pitch to follow, down an octave for this take"),
+         tr("Transpose the music, with its pitch track and notes, down an octave for this take"),
          &MainWindow::transposeDownOctave);
     menu->addSeparator();
     m_transposeToOriginalAction = add
@@ -2725,7 +2725,7 @@ MainWindow::setupToolbars()
     connect(m_alternatePitchUpAction, SIGNAL(triggered()),
             this, SLOT(alternatePitchUp()));
 
-    // The music, and the pitch to follow with it, a few semitones up or
+    // The music, and what is shown of it, a few semitones up or
     // down: the take's transposition
     addGap();
 
@@ -3562,8 +3562,7 @@ MainWindow::updateLayerStatuses()
     if (m_showAlternatePitch) {
         bool haveReference = (m_document && getMainModel() &&
                               m_paneStack && m_paneStack->getPaneCount() > 0);
-        // Not whether it is shown: a transposition alone shows it too
-        bool shown = m_alternatePitch->areOctavesOn();
+        bool shown = m_alternatePitch->isShown();
         bool inTake = (m_recordTarget && m_recordTarget->isRecording());
         m_showAlternatePitch->setEnabled(haveReference && !inTake);
         m_showAlternatePitch->setChecked(shown);
@@ -3738,7 +3737,6 @@ MainWindow::closeSession()
     teardownSingingTrackAnalyser();
     teardownBackgroundMusic();
     m_alternatePitch->hide();
-    m_alternatePitch->setOctavesOn(false);
     m_coverageStrip->hide();
     m_lyrics->hide();
     // The fade goes with the lyrics.  m_analyser stays for the next file,
@@ -5045,27 +5043,11 @@ MainWindow::alternatePitchToggled()
         return;
     }
 
-    m_alternatePitch->setOctavesOn(!m_alternatePitch->areOctavesOn());
-    showAlternatePitchIfWanted();
-
-    // The layer comes and goes without a command, as it must (see
-    // teardownRealtimePitchLayer()), but the session has changed
-    documentModified();
-
-    updateLayerStatuses();
-}
-
-void
-MainWindow::showAlternatePitchIfWanted()
-{
-    bool wanted = (m_alternatePitch->isWanted() &&
-                   m_document && getMainModel() &&
-                   m_paneStack && m_paneStack->getPaneCount() > 0);
-
-    if (wanted == m_alternatePitch->isShown()) return;
-
-    if (!wanted) {
+    if (m_alternatePitch->isShown()) {
         m_alternatePitch->hide();
+        // The layer went without a command, as it must (see
+        // teardownRealtimePitchLayer()), but the session has changed
+        documentModified();
     } else if (m_alternatePitch->show(m_document, m_paneStack->getPane(0))) {
         // The new layer is on top, and is the one the editing tools
         // would work on: put the tracks that can be edited back there,
@@ -5073,7 +5055,12 @@ MainWindow::showAlternatePitchIfWanted()
         m_analyser->stackLayers();
         if (m_analyser2) m_analyser2->stackLayers();
         syncAlternatePitchTrack();
+        // As above: the layer arrives without a command, so the change to
+        // the session has to be noted here
+        documentModified();
     }
+
+    updateLayerStatuses();
 }
 
 void
@@ -5091,8 +5078,7 @@ MainWindow::alternatePitchDown()
 void
 MainWindow::stepAlternatePitch(bool up)
 {
-    if (!m_alternatePitch->areOctavesOn() ||
-        !m_alternatePitch->canStep(up)) return;
+    if (!m_alternatePitch->isShown() || !m_alternatePitch->canStep(up)) return;
     m_alternatePitch->step(up);
     documentModified();
     updateLayerStatuses();
@@ -5162,8 +5148,11 @@ MainWindow::syncTransposition()
 
     if (m_playSource) m_playSource->setTransposition(semitones);
 
-    m_alternatePitch->setTransposition(semitones);
-    showAlternatePitchIfWanted();
+    // And what the pane shows of the reference as high as it is heard.
+    // Its models stay in the song's key, whatever the take
+    double ratio = std::pow(2.0, semitones / 12.0);
+    m_analyser->setDisplayRatio(ratio);
+    m_alternatePitch->setDisplayRatio(ratio);
 
     updateTransposeActions();
 }

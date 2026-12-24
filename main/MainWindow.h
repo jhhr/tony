@@ -567,13 +567,9 @@ protected:
     void stepAlternatePitch(bool up);
     void updateAlternatePitchForTake();
 
-    // Its layer made or taken away, by whether there is anything for it
-    // to show: the octaves the user asked for, or a transposition
-    void showAlternatePitchIfWanted();
-
     // The transposition of the active take: how many semitones higher the
-    // reference and the background music are played than they are, and the
-    // pitch to follow is shown.  SingingTakes holds it.  Changed by
+    // reference and the background music are played than they are, and what
+    // the pane shows of the reference is shown.  SingingTakes holds it.  Changed by
     // transposeTo() alone, which the actions call; wherever another take
     // becomes the active one, or the takes are restored or cleared,
     // syncTransposition() brings the playback and the pane along.

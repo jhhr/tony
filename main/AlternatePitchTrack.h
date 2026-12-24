@@ -32,21 +32,20 @@ class TimeValueLayer;
 /**
  * The alternate pitch track: a copy of the reference pitch track moved
  * up or down by a whole number of octaves, for a singer whose range is
- * not that of the reference, by the semitones the music is transposed
- * by for the take on show, or by both.  It is drawn in dark brown, faded unless a
+ * not that of the reference.  It is drawn in dark brown, faded unless a
  * take is being recorded ("followed"), when it stands in for the
  * reference pitch track, which MainWindow hides for the duration.
  *
  * The copy is a model of its own, rebuilt whenever the reference pitch
  * model changes.  It is never edited, never played, and has no source
- * model, so no Analyser claims its layer.
+ * model, so no Analyser claims its layer.  Like the reference, it is in
+ * the song's key, and is only shown in that of the music as it is
+ * transposed for the take (setDisplayRatio()).
  *
  * The layer and its model belong to the document and are saved in the
  * session with it.  The number of octaves is kept in the layer's object
  * name, which is also what adopt() knows the layer by after a session
- * has been loaded.  The transposition is the take's, and is kept with it
- * (SingingTakes): a layer that is there for that alone is not saved, as
- * the take brings it back.
+ * has been loaded.
  */
 class AlternatePitchTrack : public QObject
 {
@@ -82,29 +81,6 @@ public:
     bool isShown() const { return m_layer != nullptr; }
 
     /**
-     * There is something for it to show that the reference does not: the
-     * octaves, if the user has asked for them, or a transposition.  Nothing
-     * is shown or hidden by a change of either: whoever makes it does that.
-     */
-    bool isWanted() const {
-        return m_octavesOn || m_transposition != 0;
-    }
-
-    /**
-     * Whether the octaves count, which the user turns on and off.  Off to
-     * begin with; adopt() finds them on.
-     */
-    void setOctavesOn(bool on);
-    bool areOctavesOn() const { return m_octavesOn; }
-
-    /**
-     * The semitones the music is transposed by, which the track moves by
-     * as well as by the octaves.
-     */
-    void setTransposition(int semitones);
-    int getTransposition() const { return m_transposition; }
-
-    /**
      * The model to copy: that of the reference pitch track, or none.
      */
     void setSource(sv::ModelId referencePitchModel);
@@ -126,6 +102,12 @@ public:
     void setFollowed(bool followed);
     bool isFollowed() const { return m_followed; }
 
+    /**
+     * Show the track as so many times the pitch it has, as Analyser
+     * shows the reference.
+     */
+    void setDisplayRatio(double ratio);
+
     sv::TimeValueLayer *getLayer() const { return m_layer; }
 
     /**
@@ -134,7 +116,7 @@ public:
      */
     void rebuildNow();
 
-    static double shifted(double hz, int octaves, int semitones = 0);
+    static double shifted(double hz, int octaves);
     static QString layerNameFor(int octaves);
     static bool octavesFromLayerName(QString name, int &octaves);
     static QString describe(int octaves);
@@ -149,14 +131,12 @@ private:
     sv::TimeValueLayer *m_layer;
     sv::ModelId m_source;
     int m_octaves;
-    bool m_octavesOn;
-    int m_transposition;
     bool m_followed;
+    double m_displayRatio;
     QTimer m_rebuildTimer;
 
     void takeLayer(sv::Document *, sv::Pane *, sv::TimeValueLayer *);
     void configureLayer();
-    void nameLayer();
     void applyColour();
 };
 

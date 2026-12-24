@@ -518,29 +518,40 @@ without a window calls it itself, first.
 
 ## Smaller features
 
-**Alternate pitch track** (`AlternatePitchTrack`), the track to follow: a copy of the
-reference pitch model shifted by -3..+3 octaves (never 0) while the user has them on, by
-the active take's transposition, or by both together, in a model of its own with **no
-source model** so no analyser claims it. It rebuilds 50 ms after a burst of changes to the
-source (queued: pYIN writes from its own thread), and
-`MainWindow::syncAlternatePitchTrack()` re-points it on `m_analyser::layersChanged()`,
-because Analyse Now replaces the reference's pitch layer and model. During a take the
-reference pitch layer is hidden with `showLayer()` and comes back the moment recording
-stops.
+**Alternate pitch track** (`AlternatePitchTrack`): a copy of the reference pitch model
+shifted by -3..+3 octaves (never 0), in a model of its own with **no source model** so no
+analyser claims it. It rebuilds 50 ms after a burst of changes to the source (queued:
+pYIN writes from its own thread), and `MainWindow::syncAlternatePitchTrack()` re-points
+it on `m_analyser::layersChanged()`, because Analyse Now replaces the reference's pitch
+layer and model. Found again after a session load by its object name (`adopt()`). During
+a take the reference pitch layer is hidden with `showLayer()` and comes back the moment
+recording stops.
 
-- It is on show whenever there is something to shift by (`showAlternatePitchIfWanted()`).
-  The toolbar's Follow button, 8vb and 8va are for the octaves alone: ask
-  `areOctavesOn()` for them, never `isShown()`.
-- **With the octaves on it is saved with the session**, and found again after a load by its
-  object name (`adopt()`), which holds the octaves. For a transposition alone the layer is
-  `"Transposed Pitch Track"` and is not saved, as the take brings it back.
-- Nothing else in the pane moves with the transposition: the reference's own pitch track
-  and notes and the spectrogram stay in the song's key.
+**The music is shown as high as it is heard** while it is transposed: the reference's
+pitch track and notes, the spectrogram, the pitch candidates and the alternate pitch
+track.
+
+- **Only the drawing moves.** The models stay in the song's key, whatever the take: one
+  analysis serves every take, an edit made in one key is there in all, undo holds nothing
+  of the key, and a session is written as it is without a transposition. A copy of each
+  model in the key of the take would have had to be kept in step with all of that.
+- `Analyser::setDisplayRatio()` does it for the reference's layers and
+  `AlternatePitchTrack::setDisplayRatio()` for that one, through the svgui fork's
+  `Layer::setDisplayRatio()` ([forks.md](forks.md#svgui)). `syncTransposition()` calls
+  both. The analyser gives the ratio to every layer it makes later, before
+  `layersChanged()`. The singing's analyser has none.
+- **A frequency asked of a layer is one of the audio, and what the pane's scale says is
+  one that is heard.** Dragging a note, and outlining a region to analyse, ask the layer
+  (`SpectrogramLayer::getFrequencyForY()`), so that what goes to pYIN and into the models
+  is in the song's key. Something that sets positions in the pane by the reference's
+  pitch asks for it as it is shown (`Analyser::getPitchOnShow()`).
+- The spectrogram moves too, although nobody sings to it: the pitch track belongs on its
+  partials, and a region is outlined around what is seen there.
 
 **Transpose** (Takes > Transpose, and the bottom toolbar's group after Follow): the same
 actions in both, in the Takes menu as the transposition is the take's
 ([takes.md](takes.md#the-takes-transposition)). They are greyed out during a take, as the
-singer is following the pitch they move, and while an audio check runs, which measures by
+singer is following the pitch track they move, and while an audio check runs, which measures by
 it. The value between − and + is as wide as its widest text, so that + stays under the
 pointer.
 

@@ -255,9 +255,11 @@ rather than keeping the tools off the notes there (`strip_ignores_the_mouse`).
 ## The take's transposition
 
 How many semitones higher or lower than they are the reference and the background music
-are played for the take, and the pitch to follow is shown. One take can be in the song's
-key and the next in the singer's, and a switch brings each one's music along. How it is
-played is in [architecture.md](architecture.md#transposed-playback). The octaves of the
+are played for the take, and the reference's pitch track, notes and spectrogram are shown.
+One take can be in the song's key and the next in the singer's, and a switch brings each
+one's music along. How it is played is in
+[architecture.md](architecture.md#transposed-playback), and how it is shown
+[there as well](architecture.md#smaller-features). The octaves of the
 alternate pitch track come on top of it, and are the song's, the same for every take.
 
 - **`SingingTakes` holds it**, and keeps it within an octave either way: further off, the
@@ -266,7 +268,7 @@ alternate pitch track come on top of it, and are the song's, the same for every 
 - **`MainWindow::transposeTo()` is the only way the user changes it.** It refuses during a
   recording and while an audio check runs.
 - **Wherever another take becomes the active one, or the takes are restored or cleared,
-  call `syncTransposition()`**: it brings the playback, the pitch to follow and the
+  call `syncTransposition()`**: it brings the playback, what the pane shows of the music and the
   controls to what the active take says. A take that is made (New Empty Take, Duplicate,
   Load Singing Track, a first recording) needs no call, as it has the transposition of the
   take that was active.

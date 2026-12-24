@@ -34,9 +34,8 @@ library forks are in [forks.md](forks.md). Remove an item when it is dealt with.
 - **Transposing the music** ([takes.md](takes.md#the-takes-transposition)) has defaults
   nobody has commented on: an octave either way at most; no hotkeys, as
   `every_hotkey_is_configurable` asks for defaults; a new take begins in the key of the
-  one before; the reference's own pitch track, its notes and the spectrogram stay in the
-  song's key. And it is not undoable: Ctrl+Z after a change of the key undoes what was
-  recorded before it.
+  one before; pitches and notes are exported in the song's key, not the take's. And it is
+  not undoable: Ctrl+Z after a change of the key undoes what was recorded before it.
 - Of the [manual checklist](manual-checklist.md), the device check (Calibrate Audio with
   the dev checks) has been run on real hardware only in part: Calibrate Audio, and a dev
   run of an early build with items 1 and 2 only (the user's PC, MME, 2026-09-26); then
