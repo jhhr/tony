@@ -2109,7 +2109,9 @@ private slots:
         QCOMPARE(m_window->transpositionShown(), QString("0"));
 
         m_window->transposeDownOctaveAction()->trigger();
-        for (int semitones = -12; semitones <= 12; ++semitones) {
+        m_window->transposeDownOctaveAction()->trigger();
+        for (int semitones = SingingTakes::minTransposition;
+             semitones <= SingingTakes::maxTransposition; ++semitones) {
             const QString text = SingingTakes::transpositionText(semitones);
             QCOMPARE(m_window->transpositionShown(), text);
             QVERIFY2(value->sizeHint().width() <= value->width(),

@@ -12173,12 +12173,15 @@ private slots:
     }
 
     // Played from standstill, the song is heard within a moment, although
-    // it has to be transposed first
+    // it has to be transposed first, however far
     void transposed_playback_starts_promptly() {
         openLowThenHigh();
         if (QTest::currentTestFailed()) return;
-        for (int semitones : { 0, 1 }) {
-            if (semitones == 1) m_window->transposeUpAction()->trigger();
+        for (int semitones : { 0, 1, SingingTakes::maxTransposition,
+                               SingingTakes::minTransposition }) {
+            m_window->doTransposeTo(semitones);
+            QCOMPARE(m_window->playSource()->getTransposition(),
+                     double(semitones));
             stopInTheHighTone();
             if (QTest::currentTestFailed()) return;
             playTheLowTone(semitones);
@@ -12582,20 +12585,38 @@ private slots:
         QVERIFY2(candidates > 0, "nothing was found in the region");
     }
 
-    void transposition_stops_at_an_octave() {
+    void transposition_stops_at_two_octaves() {
         makeWindow(FakeAudioIO::Config());
         openReference(writeWav(tone(lowHz, 1.0)));
         if (QTest::currentTestFailed()) return;
 
-        m_window->transposeUpOctaveAction()->trigger();
-        QCOMPARE(m_window->takes()->getTransposition(), 12);
-        QCOMPARE(notShownAt(12), QString());
+        // Up as far as it goes and down again, by octaves
+        QAction *up = m_window->transposeUpOctaveAction();
+        QAction *down = m_window->transposeDownOctaveAction();
+        for (int semitones : { 12, 24 }) {
+            QVERIFY(up->isEnabled());
+            up->trigger();
+            QCOMPARE(m_window->takes()->getTransposition(), semitones);
+            QCOMPARE(m_window->playSource()->getTransposition(),
+                     double(semitones));
+            QCOMPARE(notShownAt(semitones), QString());
+        }
+        QVERIFY(!up->isEnabled());
         QVERIFY(!m_window->transposeUpAction()->isEnabled());
-        QVERIFY(!m_window->transposeUpOctaveAction()->isEnabled());
-        QVERIFY(m_window->transposeDownOctaveAction()->isEnabled());
-        m_window->transposeDownOctaveAction()->trigger();
-        QCOMPARE(m_window->takes()->getTransposition(), 0);
-        QVERIFY(m_window->transposeUpOctaveAction()->isEnabled());
+        for (int semitones : { 12, 0, -12, -24 }) {
+            QVERIFY(down->isEnabled());
+            down->trigger();
+            QCOMPARE(m_window->takes()->getTransposition(), semitones);
+            QCOMPARE(notShownAt(semitones), QString());
+        }
+        QVERIFY(!down->isEnabled());
+        QVERIFY(!m_window->transposeDownAction()->isEnabled());
+        QVERIFY(m_window->transposeUpAction()->isEnabled());
+
+        // Less than an octave from the end, an octave would go past it
+        m_window->transposeUpAction()->trigger();
+        QVERIFY(m_window->transposeDownAction()->isEnabled());
+        QVERIFY(!down->isEnabled());
     }
 
     // One take in the song's own key and another in the singer's: each is

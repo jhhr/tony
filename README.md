@@ -189,10 +189,10 @@ Following the reference
    is hidden as you record, so that the one you follow is the one on show
  * transposing the music to a key that suits you: − and + after "Transpose:" in
    the toolbar, or Takes -> Transpose, play the reference and the background
-   music a semitone lower or higher at a time, up to an octave either way, at
-   the same speed. The reference's pitch track, its notes and the spectrogram
-   are shown as high as you hear them. Your singing is always played and shown
-   as you sang it
+   music a semitone lower or higher at a time, up to two octaves either way,
+   at the same speed; the menu has whole octaves as well. The reference's pitch
+   track, its notes and the spectrogram are shown as high as you hear them.
+   Your singing is always played and shown as you sang it
     * the key is kept with the take, and saved with the session: one take can
       be in the song's own key and the next two semitones up, and switching
       between them switches the music too. A new take begins in the key of the
@@ -205,6 +205,8 @@ Following the reference
       -> Original Key does
     * the octaves of the alternate pitch track come on top, and are the song's:
       the same for every take
+    * a track moved an octave or two can end up outside the pitches on show:
+      View -> Set Displayed Frequency Range... changes those
  * background music: File -> Load Background Music... loads a second audio
    file, such as the accompaniment or the full mix, that plays along with the
    reference, while recording as well, but is never analysed. The speaker

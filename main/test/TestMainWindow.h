@@ -446,6 +446,7 @@ public:
     QAction *transposeUpOctaveAction() { return m_transposeUpOctaveAction; }
     QAction *transposeDownOctaveAction() { return m_transposeDownOctaveAction; }
     QAction *transposeToOriginalAction() { return m_transposeToOriginalAction; }
+    void doTransposeTo(int semitones) { transposeTo(semitones); }
     QMenu *transposeMenu() { return m_transposeMenu; }
     QLabel *transpositionLabel() { return m_transpositionLabel; }
     QString transpositionShown() { return m_transpositionLabel->text(); }

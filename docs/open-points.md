@@ -30,12 +30,14 @@ library forks are in [forks.md](forks.md). Remove an item when it is dealt with.
   would sound as the transmitter recorded it.
 - **The alternate pitch track at ±3 octaves** of a 220 Hz reference (28 Hz, 1.8 kHz) is
   outside the range the pane shows, and nothing scrolls to it; ±2 is in view, though not
-  with an octave of transposition the same way on top.
+  with an octave of transposition the same way on top. Two octaves of transposition put
+  the reference itself out of view in the same way, where it is above about 370 Hz (up) or
+  below 160 Hz (down).
 - **Transposing the music** ([takes.md](takes.md#the-takes-transposition)) has defaults
-  nobody has commented on: an octave either way at most; no hotkeys, as
-  `every_hotkey_is_configurable` asks for defaults; a new take begins in the key of the
-  one before; pitches and notes are exported in the song's key, not the take's. And it is
-  not undoable: Ctrl+Z after a change of the key undoes what was recorded before it.
+  nobody has commented on: no hotkeys, as `every_hotkey_is_configurable` asks for
+  defaults; a new take begins in the key of the one before; pitches and notes are
+  exported in the song's key, not the take's. And it is not undoable: Ctrl+Z after a
+  change of the key undoes what was recorded before it.
 - Of the [manual checklist](manual-checklist.md), the device check (Calibrate Audio with
   the dev checks) has been run on real hardware only in part: Calibrate Audio, and a dev
   run of an early build with items 1 and 2 only (the user's PC, MME, 2026-09-26); then
@@ -262,7 +264,7 @@ The platform's own limits are in [port-android.md](port-android.md#known-limitat
   ([forks.md](forks.md#changes-considered-but-not-made)). Plot Size above 100 % makes the
   pitch layer's paint slower still (pens wider than a pixel).
 - **What transposing the music costs a phone has not been measured.** A stereo track takes
-  7 to 14 % of a core of the cloud machine, the most an octave up, so the reference and
+  3 to 14 % of a core of the cloud machine, the most two octaves up, so the reference and
   background music at most about a quarter of one, on the thread that fills the play
   source's buffers. On a phone several times slower, two may be more than that thread can
   keep up with: playback then breaks up, and what a take records after a break is late.

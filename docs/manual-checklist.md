@@ -318,7 +318,8 @@ Not tried yet.
     after "Transpose:" in the bottom toolbar, or Takes > Transpose. It has been run on
     Linux against a fake device only.
     - At +1, +5, −5 and +12: is the pitch right, and does the music sound good enough to
-      sing to, voices and drums alike?
+      sing to, voices and drums alike? And how is it at −12, +24 and −24, the furthest it
+      goes?
     - Play starts as promptly as in the song's own key, from the start of the song and
       from its middle.
     - Change the key while it plays, and while a selection plays in a loop; move the

@@ -74,13 +74,13 @@ public:
     void clear();
 
     /**
-     * The furthest the music is transposed, in semitones: an octave.
-     * Further off, what Rubber Band returns is up to 17 ms out of time
-     * with what it was given, against 3 ms within five semitones and
-     * about 7 at an octave.
+     * The furthest the music is transposed, in semitones: two octaves.
+     * What Rubber Band returns is within 6 ms of its time that far up.
+     * Down, single low notes are up to 20 ms out of it, and further off
+     * more, against 3 ms within five semitones (docs/recording.md).
      */
-    static constexpr int minTransposition = -12;
-    static constexpr int maxTransposition = 12;
+    static constexpr int minTransposition = -24;
+    static constexpr int maxTransposition = 24;
 
     /**
      * The transposition of the active take.  With no take, the one that

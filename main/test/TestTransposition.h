@@ -259,7 +259,7 @@ private slots:
     // time-stretcher would give up to 20 cents off
     void pitch_is_true_data() {
         QTest::addColumn<int>("semitones");
-        for (int s : { -12, -5, -1, 1, 3, 12 }) {
+        for (int s : { -24, -12, -5, -1, 1, 3, 12, 24 }) {
             QTest::newRow(qPrintable(QString::number(s))) << s;
         }
     }
@@ -293,12 +293,14 @@ private slots:
     void nothing_moves_in_time_data() {
         QTest::addColumn<int>("semitones");
         QTest::addColumn<double>("allowed");
+        QTest::newRow("-24") << -24 << 12.0;
         QTest::newRow("-12") << -12 << 9.0;
         QTest::newRow("-3") << -3 << 4.0;
         QTest::newRow("-1") << -1 << 3.0;
         QTest::newRow("1") << 1 << 3.0;
         QTest::newRow("3") << 3 << 4.0;
         QTest::newRow("12") << 12 << 5.0;
+        QTest::newRow("24") << 24 << 8.0;
     }
 
     void nothing_moves_in_time() {

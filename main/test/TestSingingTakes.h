@@ -239,11 +239,13 @@ private slots:
 
     void transposition_has_limits() {
         SingingTakes takes;
-        takes.setTransposition(13);
-        QCOMPARE(takes.getTransposition(), 12);
+        takes.setTransposition(24);
+        QCOMPARE(takes.getTransposition(), 24);
+        takes.setTransposition(25);
+        QCOMPARE(takes.getTransposition(), 24);
         takes.addTake();
         takes.setTransposition(-40);
-        QCOMPARE(takes.getTransposition(), -12);
+        QCOMPARE(takes.getTransposition(), -24);
 
         QCOMPARE(SingingTakes::transpositionText(0), QString("0"));
         QCOMPARE(SingingTakes::transpositionText(2), QString("+2"));
