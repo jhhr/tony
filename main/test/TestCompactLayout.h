@@ -26,6 +26,7 @@
 #include "../CompactLayout.h"
 #include "../InputLevelMeter.h"
 #include "../LyricsTrack.h"
+#include "../SingingTakes.h"
 #include "../SongScroll.h"
 #include "../SongScrollBar.h"
 
@@ -45,6 +46,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QGuiApplication>
+#include <QLabel>
 #include <QMap>
 #include <QMenu>
 #include <QMenuBar>
@@ -104,6 +106,13 @@ public:
     QAction *navigateTool() { return m_navigateToolAction; }
     QAction *noteEditTool() { return m_noteEditToolAction; }
     QAction *eraseAction() { return m_eraseSingingAction; }
+
+    // The take's transposition: the toolbar's group and its menu
+    QMenu *takesMenu() { return m_takesMenu; }
+    QMenu *transposeMenu() { return m_transposeMenu; }
+    QAction *transposeUpAction() { return m_transposeUpAction; }
+    QAction *transposeDownAction() { return m_transposeDownAction; }
+    QLabel *transpositionLabel() { return m_transpositionLabel; }
 
     void discardModifications() { m_documentModified = false; }
     void doCloseSession() { discardModifications(); closeSession(); }
@@ -643,6 +652,82 @@ private slots:
         for (QString name: panelNames) {
             QVERIFY2(!toolBar(name)->isVisible(), qPrintable(name));
         }
+    }
+
+    // The transposition on a phone: the menu's popup has it, and so has
+    // the panel, whose Show and Play bar shows the rest of itself over
+    // the panes at a tap on the button at its end
+    void transpose_while_compact() {
+        openWindow();
+        if (QTest::currentTestFailed()) return;
+        // The user's phone, less its bars (TestAudioCheck::showAsAPhone())
+        m_window->resize(817, 387);
+        openReference();
+        if (QTest::currentTestFailed()) return;
+        CompactLayout *compact = m_window->compact();
+        switchCompact();
+
+        QMenu *popup = compact->getMenuButton()->defaultAction()->menu();
+        QVERIFY(popup->actions().contains
+                (m_window->takesMenu()->menuAction()));
+        QMenu *menu = m_window->transposeMenu();
+        QVERIFY(m_window->takesMenu()->actions().contains
+                (menu->menuAction()));
+        QVERIFY(menu->menuAction()->isVisible());
+        QVERIFY(menu->menuAction()->isEnabled());
+        QVERIFY(!menu->isTearOffEnabled());
+        int items = 0;
+        for (QAction *action: menu->actions()) {
+            if (action->isSeparator()) continue;
+            QVERIFY2(action->isVisible(), qPrintable(action->text()));
+            ++items;
+        }
+        QCOMPARE(items, 5);
+
+        compact->getPanelAction()->trigger();
+        settle();
+        const QRect window(QPoint(0, 0), m_window->size());
+        for (QString name: { "Playback Controls", "Show and Play" }) {
+            QVERIFY(toolBar(name)->isVisible());
+            QVERIFY2(window.contains(toolBar(name)->geometry()),
+                     qPrintable(name + " is wider than the window"));
+        }
+
+        QToolBar *bar = toolBar("Show and Play");
+        QWidget *up = bar->widgetForAction(m_window->transposeUpAction());
+        QWidget *down = bar->widgetForAction(m_window->transposeDownAction());
+        QLabel *value = m_window->transpositionLabel();
+        QVERIFY(up && down);
+        if (!up->isVisible()) {
+            auto more = bar->findChild<QToolButton *>("qt_toolbar_ext_button");
+            QVERIFY(more);
+            QVERIFY(more->isVisible());
+            QTest::mouseClick(more, Qt::LeftButton);
+        }
+        for (QWidget *widget: { down, static_cast<QWidget *>(value), up }) {
+            QTRY_VERIFY(widget->isVisible());
+            QTRY_VERIFY2(window.contains
+                         (QRect(widget->mapTo(m_window, QPoint(0, 0)),
+                                widget->size())),
+                         "a part of the Transpose group is off the window");
+        }
+        // As tall as the bar's other buttons, which show icons
+        for (QWidget *button: { down, up }) {
+            QVERIFY2(button->height() >= bar->iconSize().height(),
+                     qPrintable(QString("a button of %1 x %2")
+                                .arg(button->width()).arg(button->height())));
+        }
+
+        // One tap after another, the bar staying as it is
+        QTest::mouseClick(up, Qt::LeftButton);
+        settle();
+        QCOMPARE(value->text(), QString("+1"));
+        QVERIFY(down->isVisible());
+        QTest::mouseClick(down, Qt::LeftButton);
+        QTest::mouseClick(down, Qt::LeftButton);
+        settle();
+        QCOMPARE(value->text(), SingingTakes::transpositionText(-1));
+        QVERIFY(up->isVisible());
     }
 
     // Switching off puts back what was there: here a layout of the user's

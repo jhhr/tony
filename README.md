@@ -173,9 +173,10 @@ Takes and editing
    the receiver's drifted apart over the take (the audio is not stretched to
    fit). One Undo puts the take back as it was
  * several takes of a song in one session (the Takes menu and the "Take:" box in
-   the toolbar): each keeps its own audio, pitch track and notes, and switching
-   between them needs no re-analysis. The audio of a session's takes is kept in
-   a folder named after the session beside it, so the two can be moved together
+   the toolbar): each keeps its own audio, pitch track and notes, and the key
+   the music is played in (below), and switching between them needs no
+   re-analysis. The audio of a session's takes is kept in a folder named after
+   the session beside it, so the two can be moved together
 
 
 Following the reference
@@ -186,6 +187,26 @@ Following the reference
    yours. Turn it on with the button after "Follow:" in the toolbar and move
    it with the 8vb and 8va buttons. While it is on, the reference's own track
    is hidden as you record, so that the one you follow is the one on show
+ * transposing the music to a key that suits you: − and + after "Transpose:" in
+   the toolbar, or Takes -> Transpose, play the reference and the background
+   music a semitone lower or higher at a time, up to two octaves either way,
+   at the same speed; the menu has whole octaves as well. The reference's pitch
+   track, its notes and the spectrogram are shown as high as you hear them.
+   Your singing is always played and shown as you sang it
+    * the key is kept with the take, and saved with the session: one take can
+      be in the song's own key and the next two semitones up, and switching
+      between them switches the music too. A new take begins in the key of the
+      one before it
+    * no audio file is changed or written, and nor is the pitch track: the music
+      is transposed as it plays, and the track as it is drawn. Notes and pitches
+      can be edited as ever meanwhile, and what is exported is in the song's key
+    * it can be changed at any time but while recording, in a take that has
+      singing in it as well. Undo does not change it back; Takes -> Transpose
+      -> Original Key does
+    * the octaves of the alternate pitch track come on top, and are the song's:
+      the same for every take
+    * a track moved an octave or two can end up outside the pitches on show:
+      View -> Set Displayed Frequency Range... changes those
  * background music: File -> Load Background Music... loads a second audio
    file, such as the accompaniment or the full mix, that plays along with the
    reference, while recording as well, but is never analysed. The speaker

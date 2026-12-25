@@ -53,9 +53,10 @@ measurements) was a separate report, not kept in the repository.
 - **Forget Measured Latency**, enabled while a figure is kept for these devices at the
   rate the line looks up (§5), stale or not.
 
-While a check runs, Record, the driver and latency menus, both device submenus and Voice
-Threshold are disabled as well, and all of them but Record during any take too
-([audio-drivers.md](audio-drivers.md), [recording.md](recording.md)).
+While a check runs, Record, the driver and latency menus, both device submenus, Voice
+Threshold and Transpose are disabled as well, and all of them but Record during any take
+too ([audio-drivers.md](audio-drivers.md), [recording.md](recording.md)). The check's own
+song is always in its own key.
 
 **The dialog** is not modal: the check's session is in the window and can be looked at
 meanwhile. It is about 64 characters wide and as tall as its page's text, never more than

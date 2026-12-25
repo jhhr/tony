@@ -389,7 +389,21 @@ public:
     void selectRange(sv::sv_frame_t start, sv::sv_frame_t end) {
         m_viewManager->addSelection(sv::Selection(start, end));
     }
+    // Instead of what is selected, where the above adds to it
+    void selectOnly(sv::sv_frame_t start, sv::sv_frame_t end) {
+        m_viewManager->setSelection(sv::Selection(start, end));
+    }
     void clearSelections() { m_viewManager->clearSelections(); }
+    void setLooping(bool on) { m_viewManager->setPlayLoopMode(on); }
+    // Playback goes round and round from start to end, as with Play
+    // Selection and Loop switched on. They are this window's, and go
+    // with it
+    void loopOver(sv::sv_frame_t start, sv::sv_frame_t end) {
+        clearSelections();
+        selectRange(start, end);
+        m_viewManager->setPlaySelectionMode(true);
+        m_viewManager->setPlayLoopMode(true);
+    }
     sv::MultiSelection::SelectionList selections() {
         return m_viewManager->getSelections();
     }
@@ -424,6 +438,18 @@ public:
     QAction *alternatePitchAction() { return m_showAlternatePitch; }
     QAction *alternatePitchUpAction() { return m_alternatePitchUpAction; }
     QAction *alternatePitchDownAction() { return m_alternatePitchDownAction; }
+
+    // The take's transposition: by the actions the menu and the toolbar
+    // have for it
+    QAction *transposeUpAction() { return m_transposeUpAction; }
+    QAction *transposeDownAction() { return m_transposeDownAction; }
+    QAction *transposeUpOctaveAction() { return m_transposeUpOctaveAction; }
+    QAction *transposeDownOctaveAction() { return m_transposeDownOctaveAction; }
+    QAction *transposeToOriginalAction() { return m_transposeToOriginalAction; }
+    void doTransposeTo(int semitones) { transposeTo(semitones); }
+    QMenu *transposeMenu() { return m_transposeMenu; }
+    QLabel *transpositionLabel() { return m_transpositionLabel; }
+    QString transpositionShown() { return m_transpositionLabel->text(); }
 
     // The timed lyrics, and the four menu actions that act on them
     LyricsTrack *lyrics() { return m_lyrics; }

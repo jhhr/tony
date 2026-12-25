@@ -52,6 +52,7 @@
 #include "view/PaneStack.h"
 #include "view/ViewManager.h"
 #include "layer/Layer.h"
+#include "layer/SpectrogramLayer.h"
 #include "layer/ColourDatabase.h"
 #include "layer/SingleColourLayer.h"
 #include "layer/TimeValueLayer.h"
@@ -80,6 +81,7 @@
 #include <QProgressDialog>
 #include <QObject>
 #include <QtTest>
+#include <QSignalSpy>
 #include <QAbstractButton>
 #include <QAction>
 #include <QActionGroup>
@@ -1101,6 +1103,387 @@ class TestRecordWorkflow : public QObject
             QTRY_VERIFY(takeAudio() &&
                         takeAudio()->getFrameCount() == s.frames);
         }
+    }
+
+    // The transposition of a take (Takes > Transpose): the music, and the
+    // pitch to follow with it, some semitones up or down
+
+    // How loud a tone at hz is in what one ear heard, over 0.6 s from
+    // "from" on
+    double heard(int channel, size_t from, double hz) {
+        return amplitudeAt(m_window->fake()->getCapturedOutput(channel),
+                           from, 26400, hz);
+    }
+
+    static double transposed(double hz, int semitones) {
+        return hz * std::pow(2.0, semitones / 12.0);
+    }
+
+    // A low note and then a high one, with a silence between them: the
+    // high one begins "first" seconds in. A note that begins out of
+    // silence says when it was heard to within 3 ms, a few semitones off;
+    // the bare step of melody(), which the shifter blurs, to within 10
+    static std::vector<float> partedNotes(double first, double then) {
+        auto notes = tone(lowHz, first - 0.1);
+        notes.resize(size_t(first * rate), 0.f);
+        auto high = tone(highHz, then);
+        notes.insert(notes.end(), high.begin(), high.end());
+        return notes;
+    }
+
+    // The take's audio, from the start of the song on
+    std::vector<float> takeSound() {
+        auto wave = takeAudio();
+        if (!wave) return {};
+        auto data = wave->getData(0, 0, wave->getFrameCount());
+        return std::vector<float>(data.begin(), data.end());
+    }
+
+    // Where the note begins that is to begin about "around": where the
+    // level over 10 ms first passes half of its highest there, or -1 for
+    // silence. The search starts in the silence before the note
+    static sv::sv_frame_t noteStart(const std::vector<float> &data,
+                                    double around) {
+        const size_t window = size_t(0.01 * rate);
+        const size_t from = size_t((around - 0.05) * rate);
+        const size_t to = size_t((around + 0.1) * rate);
+        if (to + window > data.size()) return -1;
+        std::vector<double> levels;
+        for (size_t at = from; at < to; at += 16) {
+            double sum = 0.0;
+            for (size_t i = 0; i < window; ++i) {
+                sum += double(data[at + i]) * data[at + i];
+            }
+            levels.push_back(std::sqrt(sum / double(window)));
+        }
+        const double highest = *std::max_element(levels.begin(), levels.end());
+        if (highest < 0.05) return -1;
+        size_t i = 0;
+        while (levels[i] < highest / 2) ++i;
+        return sv::sv_frame_t(from + 16 * i + window / 2);
+    }
+
+    // What is loudest from 50 Hz to 1000 in 0.15 s of data: of a sawtooth
+    // its own pitch, whichever octave that is in. 0 past the end of data
+    static double loudestHz(const std::vector<float> &data, double from) {
+        const size_t start = size_t(from * rate), n = size_t(0.15 * rate);
+        double loudest = 0.0, level = 0.0;
+        auto tryHz = [&](double hz) {
+            double here = amplitudeAt(data, start, n, hz);
+            if (here > level) { level = here; loudest = hz; }
+        };
+        double step = rate / double(2 * n);
+        for (double hz = 50.0; hz < 1000.0; hz += step) tryHz(hz);
+        for (; step > 0.01; step /= 2) {
+            const double around = loudest;
+            tryHz(around - step);
+            tryHz(around + step);
+        }
+        return loudest;
+    }
+
+    // How many frames the device has asked for, which is where the
+    // captured output ends
+    size_t playedFrames() {
+        return size_t(std::llround(m_window->fake()->getCurrentTime() * rate));
+    }
+
+    // To within a block or so of the device's, which QTRY_VERIFY, looking
+    // every 50 ms, is not
+    void waitUntilPlayed(size_t frame) {
+        QElapsedTimer waited;
+        waited.start();
+        while (playedFrames() < frame) {
+            QVERIFY2(waited.elapsed() < 8000, "playback does not get on");
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+    }
+
+    // Play from a frame of the song on, and wait until it is heard.
+    // "began" is where in the output that is, and "waitedMs" how long it
+    // took from the call, by the clock on the wall
+    void playFrom(sv::sv_frame_t frame, size_t &began, qint64 &waitedMs) {
+        size_t looked = playedFrames();
+        m_window->seekTo(frame);
+        QElapsedTimer waited;
+        waited.start();
+        m_window->doPlay();
+        QVERIFY(m_window->playSource()->isPlaying());
+        while (true) {
+            waitedMs = waited.elapsed();
+            const auto output = m_window->fake()->getCapturedOutput(0);
+            while (looked < output.size() &&
+                   std::fabs(output[looked]) < 0.01f) ++looked;
+            if (looked < output.size()) break;
+            QVERIFY2(waitedMs < 3000, "nothing is heard");
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        began = looked;
+    }
+
+    void playFrom(sv::sv_frame_t frame, size_t &began) {
+        qint64 waitedMs = 0;
+        playFrom(frame, began, waitedMs);
+    }
+
+    // The longest silence in data[from, to), in frames
+    static size_t longestSilence(const std::vector<float> &data,
+                                 size_t from, size_t to) {
+        size_t quiet = 0, longest = 0;
+        for (size_t i = from; i < to && i < data.size(); ++i) {
+            quiet = (std::fabs(data[i]) < 1e-3f ? quiet + 1 : 0);
+            longest = std::max(longest, quiet);
+        }
+        return longest;
+    }
+
+    // A note in every half second of a song, half as long as that, from
+    // 0.1 s on in it: 'l' for a low one, 'h' for a high one and '-' for
+    // none. Each says by its start where in the song playback is, and by
+    // its pitch a little more
+    static std::vector<float> notesHalfASecondApart(const char *pitches) {
+        std::vector<float> song;
+        for (const char *p = pitches; *p; ++p) {
+            song.resize(song.size() + size_t(0.1 * rate), 0.f);
+            const auto note = TestSignals::sine(*p == 'l' ? lowHz : highHz,
+                                                rate, int(0.25 * rate),
+                                                *p == '-' ? 0.0 : 0.3);
+            song.insert(song.end(), note.begin(), note.end());
+            song.resize(song.size() + size_t(0.15 * rate), 0.f);
+        }
+        return song;
+    }
+
+    // What was heard of such a song, note by note from the first, which
+    // is at "began" in the output: how many ms late (or early, below 0)
+    // each came by the first one, and its pitch. Infinitely late, and no
+    // pitch, where none was heard from 50 ms before to 100 ms after
+    struct HeardNote { double lateMs; double hz; };
+    static std::vector<HeardNote> notesHeard(const std::vector<float> &output,
+                                             size_t began, int count) {
+        std::vector<HeardNote> notes;
+        const auto first = noteStart(output, double(began) / rate);
+        for (int i = 0; i < count; ++i) {
+            const double due = double(first) / rate + 0.5 * i;
+            const auto start = noteStart(output, due);
+            if (first < 0 || start < 0) {
+                notes.push_back({ INFINITY, 0.0 });
+                continue;
+            }
+            const double at = double(start) / rate;
+            notes.push_back({ 1000.0 * (at - due),
+                              loudestHz(output, at + 0.03) });
+        }
+        return notes;
+    }
+
+    // The stretches of sound in data from "from" on, between silences of
+    // 2 ms or more, and the pitch of each by how often it crosses zero.
+    // Not one to a note where playback runs dry on a slow machine: a note
+    // is then in pieces, which are still as long together. What is too
+    // short to have a pitch is left out
+    struct Stretch { size_t from; size_t to; double hz; };
+    static std::vector<Stretch> stretchesOfSound(const std::vector<float> &data,
+                                                 size_t from) {
+        const size_t silence = size_t(0.002 * rate);
+        const size_t shortest = size_t(0.01 * rate);
+        std::vector<Stretch> stretches;
+        for (size_t i = from; i < data.size(); ) {
+            if (std::fabs(data[i]) < 0.01f) { ++i; continue; }
+            size_t end = i, quiet = 0, first = 0, last = 0;
+            int crossings = 0;
+            size_t at = i;
+            for (; at < data.size() && quiet < silence; ++at) {
+                quiet = (std::fabs(data[at]) < 0.01f ? quiet + 1 : 0);
+                if (quiet == 0) end = at + 1;
+                if (at > i && data[at-1] <= 0.f && data[at] > 0.f) {
+                    if (crossings++ == 0) first = at;
+                    last = at;
+                }
+            }
+            if (end - i >= shortest && crossings > 1) {
+                stretches.push_back({ i, end, (crossings - 1) * rate /
+                                      double(last - first) });
+            }
+            i = at;
+        }
+        return stretches;
+    }
+
+    // For how long there was sound from a frame of the output on
+    size_t soundSince(size_t from) {
+        size_t frames = 0;
+        for (const auto &stretch :
+                 stretchesOfSound(m_window->fake()->getCapturedOutput(0), from)) {
+            frames += stretch.to - stretch.from;
+        }
+        return frames;
+    }
+
+    static QString describe(const std::vector<HeardNote> &notes) {
+        QStringList list;
+        for (const auto &note : notes) {
+            list << QString("%1 Hz %2 ms late")
+                .arg(note.hz, 0, 'f', 1).arg(note.lateMs, 0, 'f', 1);
+        }
+        return list.join(", ");
+    }
+
+    // The reference's level, as its fader on the toolbar moves it but for
+    // the user's settings
+    void moveReferenceLevel(float gain) {
+        auto params = m_window->analyser()->getLayer(Analyser::Audio)
+            ->getPlayParameters();
+        QVERIFY(params);
+        params->setPlayGain(gain);
+    }
+
+    // The largest jump in a sine of the given pitch in data[from, to):
+    // how far a frame is from where the two before it lead. The tone
+    // itself has none, a step in its level one of that size at most
+    static double largestJump(const std::vector<float> &data, size_t from,
+                              size_t to, double hz) {
+        const double c = 2.0 * std::cos(2.0 * TestSignals::kPi * hz / rate);
+        double largest = 0.0;
+        for (size_t i = from + 2; i < to && i < data.size(); ++i) {
+            largest = std::max(largest, std::fabs
+                               (data[i] - c * data[i-1] + data[i-2]));
+        }
+        return largest;
+    }
+
+    // A window with this song in sixteen channels. They make any machine
+    // slow at transposing, for what only shows on one that is
+    void openInSixteenChannels(const std::vector<float> &song) {
+        FakeAudioIO::Config config;
+        config.channels = 16;
+        makeWindow(config, true, false);
+        const QString path = m_dir.filePath
+            (QString("audio-%1.wav").arg(++m_fileCounter));
+        {
+            sv::WavFileWriter writer(path, rate, 16,
+                                     sv::WavFileWriter::WriteToTarget);
+            const std::vector<const float *> channels(16, song.data());
+            QVERIFY(writer.isOK() &&
+                    writer.writeSamples(channels.data(),
+                                        sv::sv_frame_t(song.size())) &&
+                    writer.close());
+        }
+        openReference(path);
+    }
+
+    // Two seconds of a low tone and then a high one, and playback that has
+    // been in the high one and is stopped: what is played next is played
+    // from standstill, but not from nothing
+    static std::vector<float> lowThenHigh() {
+        auto song = TestSignals::sine(lowHz, rate, int(2 * rate), 0.3);
+        const auto then = TestSignals::sine(highHz, rate, int(3 * rate), 0.3);
+        song.insert(song.end(), then.begin(), then.end());
+        return song;
+    }
+
+    void openLowThenHigh() {
+        makeWindow(FakeAudioIO::Config(), true, false);
+        openReference(writeWav(lowThenHigh()));
+    }
+
+    void stopInTheHighTone() {
+        size_t began = 0;
+        playFrom(sv::sv_frame_t(3.0 * rate), began);
+        if (QTest::currentTestFailed()) return;
+        waitUntilPlayed(began + size_t(0.2 * rate));
+        if (QTest::currentTestFailed()) return;
+        m_window->doPlay();
+        QVERIFY(!m_window->playSource()->isPlaying());
+    }
+
+    // The song from its start, which "semitones" up is a low tone. What
+    // was heard in the first 0.15 s has to be that, and within a time
+    // that means nothing in sixteen channels: those are there to be slow
+    void playTheLowTone(int semitones, int withinMs = 500) {
+        size_t began = 0;
+        qint64 waited = 0;
+        playFrom(0, began, waited);
+        if (QTest::currentTestFailed()) return;
+        const size_t n = size_t(0.15 * rate);
+        waitUntilPlayed(began + n);
+        if (QTest::currentTestFailed()) return;
+        m_window->doPlay();
+        const auto output = m_window->fake()->getCapturedOutput(0);
+        const double start = amplitudeAt(output, began, n,
+                                         transposed(lowHz, semitones));
+        const double other = amplitudeAt(output, began, n,
+                                         transposed(highHz, semitones));
+        const QString detail =
+            QString("at %1 semitones it was heard after %2 ms, the start of "
+                    "the song at %3, where playback had stopped at %4")
+            .arg(semitones).arg(waited).arg(start).arg(other);
+        QVERIFY2(waited < withinMs, qPrintable(detail));
+        QVERIFY2(start > 0.5 && other < 0.2 * start, qPrintable(detail));
+    }
+
+    // What the pane shows of the reference is drawn as high as it is
+    // heard, that many semitones from the pitch it has, and so is the
+    // alternate pitch track where there is one. The singing is not
+    QString notShownAt(int semitones) {
+        const double ratio = transposed(1.0, semitones);
+        sv::Pane *pane = m_window->paneStack()->getPane(0);
+        const sv::CoordinateScale scale = pane->getEffectiveVerticalExtents("Hz");
+        auto rowIn = [&](sv::Layer *layer, double hz) {
+            return pane->getEffectiveVerticalExtentsForLayer(layer)
+                .getCoordForValue(pane, hz);
+        };
+
+        Analyser *a = m_window->analyser();
+        std::vector<sv::Layer *> music {
+            a->getLayer(Analyser::PitchTrack), a->getLayer(Analyser::Notes) };
+        if (auto alternate = m_window->alternatePitch()->getLayer()) {
+            music.push_back(alternate);
+        }
+        for (sv::Layer *layer : music) {
+            if (!layer) return "a layer of the reference is missing";
+            const double off = rowIn(layer, 220.0) -
+                scale.getCoordForValue(pane, 220.0 * ratio);
+            if (std::fabs(off) > 0.01) {
+                return QString("%1 is drawn %2 pixels off, at a ratio of %3")
+                    .arg(layer->getLayerPresentationName()).arg(off)
+                    .arg(layer->getDisplayRatio());
+            }
+        }
+        auto spectrogram = qobject_cast<sv::SpectrogramLayer *>
+            (a->getLayer(Analyser::Spectrogram));
+        if (!spectrogram) return "there is no spectrogram";
+        if (std::fabs(spectrogram->getYForFrequency(pane, 220.0) -
+                      scale.getCoordForValue(pane, 220.0 * ratio)) > 0.01) {
+            return "the spectrogram is not with them";
+        }
+        // Which a zoom of the range by touch keeps in view
+        std::vector<double> onShow, held;
+        a->getPitchOnShow(0, sv::sv_frame_t(0.5 * rate), onShow);
+        for (const auto &e : eventsBetween(pitchEvents(a), 0,
+                                           sv::sv_frame_t(0.5 * rate))) {
+            held.push_back(e.getValue());
+        }
+        if (onShow.empty() || held.empty() ||
+            std::fabs(onShow[0] / held[0] - ratio) > 0.001) {
+            return "the pitch on show is given at another pitch";
+        }
+        if (Analyser *singing = m_window->analyser2()) {
+            for (Analyser::Component c : { Analyser::PitchTrack,
+                                           Analyser::Notes }) {
+                sv::Layer *layer = singing->getLayer(c);
+                if (layer && layer->getDisplayRatio() != 1.0) {
+                    return "the singing is moved";
+                }
+            }
+        }
+        return "";
+    }
+
+    int layersInDocument() {
+        return int(m_window->document()->getLayers().size());
     }
 
     int alternateLayersInDocument() {
@@ -11284,6 +11667,1093 @@ private slots:
         QVERIFY(!reference->isLayerDormant(pane));
         waitForSomethingRecorded();
         stopTake();
+    }
+
+    // The reference and the background music are heard transposed, with
+    // the pitch track and the notes that are played along with them, and
+    // the singing as it was sung
+    void transposition_is_heard() {
+        makeWindow(FakeAudioIO::Config());
+        openReference(writeWav(TestSignals::sine(lowHz, rate, int(5 * rate),
+                                                 0.3)));
+        if (QTest::currentTestFailed()) return;
+        m_window->doLoadBackgroundMusic
+            (writeWav(TestSignals::sine(swapHz, rate, int(5 * rate), 0.3)));
+        QVERIFY(m_window->backgroundMusicLayer());
+        m_window->loadSingingTrack
+            (writeWav(TestSignals::sine(highHz, rate, int(5 * rate), 0.3)));
+        QTRY_VERIFY_WITH_TIMEOUT(analysed(m_window->analyser2()), 30000);
+
+        auto playFor = [this](int ms, size_t &from) {
+            from = m_window->fake()->getCapturedOutput().size();
+            m_window->seekTo(0);
+            m_window->doPlay();
+            QTest::qWait(ms);
+            QVERIFY(m_window->playSource()->isPlaying());
+            m_window->doPlay();
+            from += size_t(0.5 * rate);
+            QVERIFY(m_window->fake()->getCapturedOutput().size() >
+                    from + 26400);
+        };
+
+        size_t from = 0;
+        playFor(1300, from);
+        if (QTest::currentTestFailed()) return;
+        double plainReference = heard(0, from, lowHz);
+        double plainMusic = heard(0, from, swapHz);
+        double plainSinging = heard(0, from, highHz);
+        double plainNotes = heard(1, from, lowHz);
+        QVERIFY(plainReference > 0.02);
+        QVERIFY(plainMusic > 0.02);
+        QVERIFY(plainSinging > 0.02);
+        QVERIFY(plainNotes > 0.005);
+
+        for (int i = 0; i < 3; ++i) m_window->transposeUpAction()->trigger();
+        QCOMPARE(m_window->playSource()->getTransposition(), 3.0);
+        playFor(1300, from);
+        if (QTest::currentTestFailed()) return;
+
+        auto alike = [](double a, double b) {
+            return a > 0.8 * b && a < 1.25 * b;
+        };
+        double reference = heard(0, from, transposed(lowHz, 3));
+        double music = heard(0, from, transposed(swapHz, 3));
+        double singing = heard(0, from, highHz);
+        double notes = heard(1, from, transposed(lowHz, 3));
+        QString detail = QString("reference %1 (%2), music %3 (%4), singing "
+                                 "%5 (%6), its pitch and notes %7 (%8)")
+            .arg(reference).arg(plainReference).arg(music).arg(plainMusic)
+            .arg(singing).arg(plainSinging).arg(notes).arg(plainNotes);
+        QVERIFY2(alike(reference, plainReference) && alike(music, plainMusic) &&
+                 alike(singing, plainSinging) && notes > 0.3 * plainNotes,
+                 qPrintable(detail));
+
+        // And nothing is left where it was, or of the singing moved
+        for (int ear : { 0, 1 }) {
+            for (double gone : { lowHz, swapHz, transposed(highHz, 3) }) {
+                double left = heard(ear, from, gone);
+                QVERIFY2(left < 0.1 * std::min(plainReference, plainMusic),
+                         qPrintable(QString("%1 Hz is heard at %2 in ear %3; ")
+                                    .arg(gone).arg(left).arg(ear) + detail));
+            }
+        }
+    }
+
+    // Changed while it plays, it is heard within a moment, and playback
+    // does not break off to work it out
+    void transposition_changes_during_playback() {
+        makeWindow(FakeAudioIO::Config(), true, false);
+        openReference(writeWav(TestSignals::sine(lowHz, rate, int(8 * rate),
+                                                 0.3)));
+        if (QTest::currentTestFailed()) return;
+
+        size_t start = m_window->fake()->getCapturedOutput().size();
+        m_window->doPlay();
+        QTest::qWait(1000);
+        QVERIFY(m_window->playSource()->isPlaying());
+
+        m_window->transposeDownAction()->trigger();
+        QTest::qWait(300);
+        m_window->transposeDownAction()->trigger();
+        size_t changed = m_window->fake()->getCapturedOutput().size();
+        QTest::qWait(1500);
+        sv::sv_frame_t at = m_window->playbackFrame();
+        size_t now = m_window->fake()->getCapturedOutput().size();
+        m_window->doPlay();
+
+        double moved = heard(0, changed + size_t(0.7 * rate),
+                             transposed(lowHz, -2));
+        QVERIFY2(moved > 0.05, qPrintable(QString("%1").arg(moved)));
+
+        // No silence once it had begun
+        auto output = m_window->fake()->getCapturedOutput(0);
+        size_t from = start;
+        while (from < now && std::fabs(output[from]) < 0.01f) ++from;
+        size_t quiet = 0, longest = 0;
+        for (size_t i = from; i < now; ++i) {
+            quiet = (std::fabs(output[i]) < 1e-3f ? quiet + 1 : 0);
+            longest = std::max(longest, quiet);
+        }
+        QVERIFY2(longest < size_t(0.005 * rate),
+                 qPrintable(QString("playback was silent for %1 frames")
+                            .arg(longest)));
+
+        // Nor did the song stand still or skip: the playhead is where the
+        // time played puts it
+        double played = double(now - from) / rate, reached = double(at) / rate;
+        QVERIFY2(std::fabs(played - reached) < 0.15,
+                 qPrintable(QString("%1 s were played, and the playhead is "
+                                    "at %2 s").arg(played).arg(reached)));
+    }
+
+    // Round and round over a selection, transposed: each time round has
+    // the end of the selection and then its start again, at the pitch
+    // asked for and at their time, and nothing breaks off in between.
+    //
+    // The short one is read again from what the shifter made before. The
+    // long one is longer than that, and than what is buffered ahead
+    void transposed_loop_goes_round() {
+        makeWindow(FakeAudioIO::Config(), true, false);
+        const double step = 5.0; // from the low tone to the high one
+        auto reference = TestSignals::sine(lowHz, rate, int(step * rate), 0.3);
+        const auto high = TestSignals::sine(highHz, rate, int(2 * rate), 0.3);
+        reference.insert(reference.end(), high.begin(), high.end());
+        openReference(writeWav(reference));
+        if (QTest::currentTestFailed()) return;
+        for (int i = 0; i < 2; ++i) m_window->transposeUpAction()->trigger();
+
+        const struct { double start, end, from, seconds; } loops[] = {
+            { 4.5, 5.5, 4.5, 2.4 },
+            { 1.0, 5.4, 4.8, 1.5 }
+        };
+        for (const auto &loop : loops) {
+            m_window->loopOver(sv::sv_frame_t(loop.start * rate),
+                               sv::sv_frame_t(loop.end * rate));
+            size_t began = 0;
+            playFrom(sv::sv_frame_t(loop.from * rate), began);
+            if (QTest::currentTestFailed()) return;
+            const size_t end = began + size_t(loop.seconds * rate);
+            waitUntilPlayed(end);
+            if (QTest::currentTestFailed()) return;
+            QVERIFY(m_window->playSource()->isPlaying());
+            m_window->doPlay();
+            const auto output = m_window->fake()->getCapturedOutput(0);
+
+            const size_t silent = longestSilence(output, began, end);
+            QVERIFY2(silent < size_t(0.005 * rate),
+                     qPrintable(QString("playback was silent for %1 frames")
+                                .arg(silent)));
+
+            // Whether the high tone is due so many seconds after the start
+            auto highAt = [&](double t) {
+                double at = loop.from + t;
+                while (at >= loop.end) at -= loop.end - loop.start;
+                return at >= step;
+            };
+
+            // 0.15 s at a time, wherever there is one tone in all of it
+            // and for 30 ms around it
+            int lows = 0, highs = 0;
+            for (double t = 0.03; t + 0.18 < loop.seconds; t += 0.05) {
+                const bool isHigh = highAt(t - 0.03);
+                bool steady = true;
+                for (double dt = 0.0; dt < 0.21; dt += 0.01) {
+                    if (highAt(t - 0.03 + dt) != isHigh) steady = false;
+                }
+                if (!steady) continue;
+                ++(isHigh ? highs : lows);
+                const size_t from = began + size_t(t * rate);
+                const size_t n = size_t(0.15 * rate);
+                float peak = 0.f;
+                for (size_t i = 0; i < n; ++i) {
+                    peak = std::max(peak, std::fabs(output[from + i]));
+                }
+                const double lowLevel = amplitudeAt
+                    (output, from, n, transposed(lowHz, 2)) / peak;
+                const double highLevel = amplitudeAt
+                    (output, from, n, transposed(highHz, 2)) / peak;
+                const double right = isHigh ? highLevel : lowLevel;
+                const double wrong = isHigh ? lowLevel : highLevel;
+                QVERIFY2(right > 0.6 && wrong < 0.2,
+                         qPrintable(QString("%1 s after the start the %2 tone "
+                                            "is due, and is heard at %3 of "
+                                            "the level, the other at %4")
+                                    .arg(t).arg(isHigh ? "high" : "low")
+                                    .arg(right).arg(wrong)));
+            }
+            QVERIFY(lows > 3 && highs > 2);
+        }
+    }
+
+    // The transposition changed while playback goes round a selection:
+    // the other pitch is heard within a second, and the song neither
+    // stands still nor skips for it
+    void transposition_changes_while_looping() {
+        makeWindow(FakeAudioIO::Config(), true, false);
+        // Past what is buffered ahead, so that no count of frames ends up
+        // before the start of the song
+        openReference(writeWav(notesHalfASecondApart("llllllllllhh")));
+        if (QTest::currentTestFailed()) return;
+        m_window->transposeUpAction()->trigger();
+
+        m_window->loopOver(sv::sv_frame_t(4.5 * rate),
+                           sv::sv_frame_t(5.5 * rate));
+        size_t began = 0;
+        playFrom(sv::sv_frame_t(4.5 * rate), began);
+        if (QTest::currentTestFailed()) return;
+
+        // To +3 in the pause before the 3rd note, and to -2 in the 6th
+        const double changes[] = { 0.85, 2.6 };
+        for (double at : changes) {
+            waitUntilPlayed(began + size_t(at * rate));
+            if (QTest::currentTestFailed()) return;
+            const int by = (at < 1.0 ? 2 : -5);
+            for (int i = 0; i < std::abs(by); ++i) {
+                (by > 0 ? m_window->transposeUpAction()
+                 : m_window->transposeDownAction())->trigger();
+            }
+        }
+        waitUntilPlayed(began + size_t(3.5 * rate));
+        if (QTest::currentTestFailed()) return;
+        m_window->doPlay();
+
+        const auto notes = notesHeard
+            (m_window->fake()->getCapturedOutput(0), began, 7);
+        const QString heard = describe(notes);
+        for (int i = 0; i < 7; ++i) {
+            // The new pitch from the first whole note after the change on
+            const int semitones = (i < 2 ? 1 : i < 6 ? 3 : -2);
+            const double due = transposed(i % 2 ? highHz : lowHz, semitones);
+            if (i != 5) {
+                QVERIFY2(std::fabs(TestSignals::centsBetween
+                                   (notes[i].hz, due)) < 20.0,
+                         qPrintable(QString("note %1 should have been %2 Hz: ")
+                                    .arg(i).arg(due) + heard));
+            }
+            QVERIFY2(std::fabs(notes[i].lateMs) < 10.0,
+                     qPrintable(QString("note %1 came too early or late: ")
+                                .arg(i) + heard));
+        }
+    }
+
+    // As above, just as playback goes back to the start of a selection
+    // longer than what is buffered ahead: it still goes back there, and
+    // goes on from there
+    void transposition_changes_at_the_end_of_a_loop() {
+        makeWindow(FakeAudioIO::Config(), true, false);
+        openReference(writeWav(notesHalfASecondApart("lllhlhhllhh")));
+        if (QTest::currentTestFailed()) return;
+        m_window->transposeUpAction()->trigger();
+
+        // "hlhhllh", and played from the last two of them on
+        m_window->loopOver(sv::sv_frame_t(1.5 * rate),
+                           sv::sv_frame_t(5.0 * rate));
+        size_t began = 0;
+        playFrom(sv::sv_frame_t(4.0 * rate), began);
+        if (QTest::currentTestFailed()) return;
+
+        // The first note is heard 0.1 s after the start. The jump is
+        // played in the time that new buffers take to be got ready
+        const size_t jump = began + size_t(0.9 * rate);
+        waitUntilPlayed(jump - 1200);
+        if (QTest::currentTestFailed()) return;
+        m_window->transposeUpAction()->trigger();
+        const size_t changed = playedFrames();
+        waitUntilPlayed(began + size_t(2.4 * rate));
+        if (QTest::currentTestFailed()) return;
+        m_window->doPlay();
+
+        const auto notes = notesHeard
+            (m_window->fake()->getCapturedOutput(0), began, 5);
+        const QString heard = QString("changed %1 frames before the jump; ")
+            .arg(qint64(jump) - qint64(changed)) + describe(notes);
+        for (int i = 0; i < 5; ++i) {
+            const double due = transposed("lhhlh"[i] == 'l' ? lowHz : highHz,
+                                          i < 2 ? 1 : 2);
+            QVERIFY2(std::fabs(TestSignals::centsBetween
+                               (notes[i].hz, due)) < 20.0,
+                     qPrintable(QString("note %1 should have been %2 Hz: ")
+                                .arg(i).arg(due) + heard));
+            QVERIFY2(std::fabs(notes[i].lateMs) < 10.0,
+                     qPrintable(QString("note %1 came too early or late: ")
+                                .arg(i) + heard));
+        }
+    }
+
+    // Looping turned off while playback goes round, with the jump back
+    // to the start in what is buffered ahead: playback goes on from where
+    // it is to the end of the selection, and no further
+    void looping_is_turned_off_while_playing() {
+        makeWindow(FakeAudioIO::Config(), true, false);
+        openReference(writeWav(notesHalfASecondApart("llllllllllhh")));
+        if (QTest::currentTestFailed()) return;
+        for (int semitones : { 0, 2 }) {
+            while (m_window->takes()->getTransposition() < semitones) {
+                m_window->transposeUpAction()->trigger();
+            }
+            m_window->loopOver(sv::sv_frame_t(4.5 * rate),
+                               sv::sv_frame_t(5.5 * rate));
+            size_t began = 0;
+            playFrom(sv::sv_frame_t(4.5 * rate), began);
+            if (QTest::currentTestFailed()) return;
+
+            // In the pause before the 4th note, the last of the selection
+            waitUntilPlayed(began + size_t(1.3 * rate));
+            if (QTest::currentTestFailed()) return;
+            m_window->setLooping(false);
+            waitUntilPlayed(began + size_t(2.4 * rate));
+            if (QTest::currentTestFailed()) return;
+            if (m_window->playSource()->isPlaying()) m_window->doPlay();
+
+            const auto output = m_window->fake()->getCapturedOutput(0);
+            const auto notes = notesHeard(output, began, 4);
+            const QString heard = QString("at %1 semitones: ").arg(semitones) +
+                describe(notes);
+            for (int i = 0; i < 4; ++i) {
+                const double due = transposed(i % 2 ? highHz : lowHz,
+                                              semitones);
+                QVERIFY2(std::fabs(TestSignals::centsBetween
+                                   (notes[i].hz, due)) < 20.0 &&
+                         std::fabs(notes[i].lateMs) < 10.0,
+                         qPrintable(QString("note %1 should have been %2 Hz, "
+                                            "and in time ").arg(i).arg(due) +
+                                    heard));
+            }
+            const size_t over = began + size_t(1.8 * rate);
+            float after = 0.f;
+            for (size_t i = over; i < output.size(); ++i) {
+                after = std::max(after, std::fabs(output[i]));
+            }
+            QVERIFY2(after < 0.01f,
+                     qPrintable(QString("it went on after the selection, at "
+                                        "a level of %1; ").arg(after) + heard));
+        }
+    }
+
+    // Another part of the song selected while playback goes round one:
+    // that is played next, and from its very start, however long it took
+    // to get ready
+    void another_selection_is_played_from_its_start() {
+        openInSixteenChannels(notesHalfASecondApart("lhllllllll---"));
+        if (QTest::currentTestFailed()) return;
+        for (int semitones : { 0, 2 }) {
+            while (m_window->takes()->getTransposition() < semitones) {
+                m_window->transposeUpAction()->trigger();
+            }
+            m_window->loopOver(sv::sv_frame_t(4.5 * rate),
+                               sv::sv_frame_t(6.5 * rate));
+            size_t began = 0;
+            playFrom(sv::sv_frame_t(4.5 * rate), began);
+            if (QTest::currentTestFailed()) return;
+
+            // In the long pause after its one note, to a selection that
+            // begins with the high note. The note is over later than its
+            // length says where playback runs dry in it
+            QTRY_VERIFY_WITH_TIMEOUT
+                (soundSince(began) > size_t(0.24 * rate), 5000);
+            waitUntilPlayed(playedFrames() + size_t(0.05 * rate));
+            if (QTest::currentTestFailed()) return;
+            const size_t changed = playedFrames();
+            m_window->selectOnly(sv::sv_frame_t(0.6 * rate),
+                                 sv::sv_frame_t(1.5 * rate));
+
+            // How long the high note is, up to the low one after it
+            const double between = transposed(std::sqrt(lowHz * highHz),
+                                              semitones);
+            double ms = 0.0, hz = 0.0;
+            QString heard;
+            bool whole = false;
+            QElapsedTimer waited;
+            waited.start();
+            while (!whole && waited.elapsed() < 8000) {
+                QTest::qWait(100);
+                const auto output = m_window->fake()->getCapturedOutput(0);
+                double frames = 0.0, longest = 0.0;
+                heard = QString("at %1 semitones, after the change:")
+                    .arg(semitones);
+                for (const auto &stretch : stretchesOfSound(output, changed)) {
+                    const double length = double(stretch.to - stretch.from);
+                    heard += QString(" %1 Hz for %2 ms;")
+                        .arg(stretch.hz).arg(1000.0 * length / rate);
+                    if (stretch.hz > between) {
+                        frames += length;
+                        if (length > longest) {
+                            longest = length;
+                            hz = loudestHz(output, double(stretch.from) / rate +
+                                           0.02);
+                        }
+                    } else if (frames > 0.0) {
+                        whole = true;
+                        break;
+                    }
+                }
+                ms = 1000.0 * frames / rate;
+            }
+            m_window->doPlay();
+            QVERIFY2(whole, qPrintable(heard));
+            QVERIFY2(std::fabs(TestSignals::centsBetween
+                               (hz, transposed(highHz, semitones))) < 20.0,
+                     qPrintable(heard));
+            QVERIFY2(std::fabs(ms - 250.0) < 10.0, qPrintable(heard));
+        }
+    }
+
+    // The fader of a track dragged while it plays transposed: its level
+    // moves in the same small steps as at the song's own key, with no
+    // break and no jump in the wave where the buffers are made anew
+    void level_changes_while_transposed() {
+        makeWindow(FakeAudioIO::Config(), true, false);
+        openReference(writeWav(TestSignals::sine(lowHz, rate, int(5 * rate),
+                                                 0.3)));
+        if (QTest::currentTestFailed()) return;
+
+        for (int semitones : { 0, 2 }) {
+            while (m_window->takes()->getTransposition() < semitones) {
+                m_window->transposeUpAction()->trigger();
+            }
+            moveReferenceLevel(1.f);
+            size_t began = 0;
+            playFrom(0, began);
+            if (QTest::currentTestFailed()) return;
+
+            // Each move after the last one has been heard, or two might be
+            // heard as one of twice the size
+            const float step = 0.05f;
+            waitUntilPlayed(began + size_t(0.4 * rate));
+            for (int i = 1; i <= 5; ++i) {
+                if (QTest::currentTestFailed()) return;
+                moveReferenceLevel(1.f - i * step);
+                waitUntilPlayed(playedFrames() + size_t(0.2 * rate));
+            }
+            const size_t end = playedFrames() + size_t(0.2 * rate);
+            waitUntilPlayed(end);
+            if (QTest::currentTestFailed()) return;
+            m_window->doPlay();
+
+            const auto output = m_window->fake()->getCapturedOutput(0);
+            const double hz = transposed(lowHz, semitones);
+            const size_t second = size_t(0.2 * rate);
+            const double before = amplitudeAt(output, began + second,
+                                              second, hz);
+            const double after = amplitudeAt(output, end - second,
+                                             second, hz);
+            const size_t silent = longestSilence(output, began, end);
+            // From 50 ms on: the tone's own beginning is a jump
+            const double jump = largestJump
+                (output, began + size_t(0.05 * rate), end, hz);
+            const QString detail =
+                QString("at %1 semitones the level went from %2 to %3, the "
+                        "longest silence was %4 frames, the largest jump %5")
+                .arg(semitones).arg(before).arg(after).arg(silent).arg(jump);
+
+            QVERIFY2(std::fabs(after / before - 0.75) < 0.05,
+                     qPrintable(detail));
+            QVERIFY2(silent < size_t(0.005 * rate), qPrintable(detail));
+            QVERIFY2(jump < 1.5 * step * before, qPrintable(detail));
+        }
+    }
+
+    // And while it goes round a selection: the song goes on in time
+    void level_changes_while_looping_transposed() {
+        makeWindow(FakeAudioIO::Config(), true, false);
+        openReference(writeWav(notesHalfASecondApart("llllllllllhh")));
+        if (QTest::currentTestFailed()) return;
+        m_window->loopOver(sv::sv_frame_t(4.5 * rate),
+                           sv::sv_frame_t(5.5 * rate));
+
+        QStringList heard;
+        bool inTime = true;
+        for (int semitones : { 0, 2 }) {
+            while (m_window->takes()->getTransposition() < semitones) {
+                m_window->transposeUpAction()->trigger();
+            }
+            moveReferenceLevel(1.f);
+            size_t began = 0;
+            playFrom(sv::sv_frame_t(4.5 * rate), began);
+            if (QTest::currentTestFailed()) return;
+            for (int i = 1; i <= 3; ++i) {
+                // In the pauses before the 2nd to the 4th note
+                waitUntilPlayed(began + size_t((0.5 * i - 0.15) * rate));
+                if (QTest::currentTestFailed()) return;
+                moveReferenceLevel(1.f - i * 0.05f);
+            }
+            waitUntilPlayed(began + size_t(2.0 * rate));
+            if (QTest::currentTestFailed()) return;
+            m_window->doPlay();
+
+            const auto notes = notesHeard
+                (m_window->fake()->getCapturedOutput(0), began, 4);
+            heard << QString("at %1 semitones: ").arg(semitones) +
+                describe(notes);
+            for (const auto &note : notes) {
+                if (!(std::fabs(note.lateMs) < 10.0)) inTime = false;
+            }
+        }
+        QVERIFY2(inTime, qPrintable(heard.join("; ")));
+    }
+
+    // Played from standstill, the song is heard within a moment, although
+    // it has to be transposed first, however far
+    void transposed_playback_starts_promptly() {
+        openLowThenHigh();
+        if (QTest::currentTestFailed()) return;
+        for (int semitones : { 0, 1, SingingTakes::maxTransposition,
+                               SingingTakes::minTransposition }) {
+            m_window->doTransposeTo(semitones);
+            QCOMPARE(m_window->playSource()->getTransposition(),
+                     double(semitones));
+            stopInTheHighTone();
+            if (QTest::currentTestFailed()) return;
+            playTheLowTone(semitones);
+            if (QTest::currentTestFailed()) return;
+        }
+    }
+
+    // Transposed after playback has stopped, and played again from the
+    // start: that is what is heard, not first a moment of what the change
+    // had buffered from where playback had stopped
+    void transposed_after_stopping_plays_from_the_start() {
+        openLowThenHigh();
+        if (QTest::currentTestFailed()) return;
+        stopInTheHighTone();
+        if (QTest::currentTestFailed()) return;
+        QTest::qWait(50);
+        m_window->transposeUpAction()->trigger();
+        // While nothing plays, the thread that fills the buffers looks
+        // every 3 s, and gets only the beginning of the new ones ready at
+        // its first look. stop() wakes it for that, instead of a wait
+        m_window->playSource()->stop();
+        QTest::qWait(150);
+        playTheLowTone(1);
+    }
+
+    // The same, stopped in the moment between a change and when it is
+    // heard, which is a long one on a machine that is slow at transposing
+    void stopped_right_after_a_change_plays_from_the_start() {
+        openInSixteenChannels(lowThenHigh());
+        if (QTest::currentTestFailed()) return;
+        size_t began = 0;
+        playFrom(sv::sv_frame_t(3.0 * rate), began);
+        if (QTest::currentTestFailed()) return;
+        waitUntilPlayed(began + size_t(0.2 * rate));
+        if (QTest::currentTestFailed()) return;
+        m_window->transposeUpAction()->trigger();
+        waitUntilPlayed(playedFrames() + size_t(0.2 * rate));
+        if (QTest::currentTestFailed()) return;
+        m_window->doPlay();
+        QVERIFY(!m_window->playSource()->isPlaying());
+        playTheLowTone(1, 3000);
+    }
+
+    // On a machine that is slow at transposing, playback goes on in the
+    // old key until enough is ready in the new one
+    void transposition_changes_without_a_break_when_slow() {
+        openInSixteenChannels(TestSignals::sine(lowHz, rate, int(4 * rate),
+                                                0.3));
+        if (QTest::currentTestFailed()) return;
+
+        size_t began = 0;
+        playFrom(0, began);
+        if (QTest::currentTestFailed()) return;
+        waitUntilPlayed(began + size_t(0.3 * rate));
+        if (QTest::currentTestFailed()) return;
+        const size_t changed = playedFrames();
+        m_window->transposeUpAction()->trigger();
+        QCOMPARE(m_window->playSource()->getTransposition(), 1.0);
+        const size_t end = changed + size_t(0.9 * rate);
+        waitUntilPlayed(end);
+        if (QTest::currentTestFailed()) return;
+        m_window->doPlay();
+
+        const auto output = m_window->fake()->getCapturedOutput(0);
+        const size_t silent = longestSilence(output, began, end);
+        const size_t n = size_t(0.15 * rate);
+        size_t moved = changed;
+        while (moved < end && amplitudeAt(output, moved, n, lowHz) >
+               amplitudeAt(output, moved, n, transposed(lowHz, 1))) {
+            moved += 512;
+        }
+        QVERIFY2(silent < size_t(0.005 * rate),
+                 qPrintable(QString("playback was silent for %1 frames, and "
+                                    "the new pitch was heard after %2 s")
+                            .arg(silent)
+                            .arg(double(moved - changed) / rate + 0.075)));
+    }
+
+    // The microphone hears the music and nothing else, so what a take
+    // holds is what was played: at the transposed pitch, and at the time
+    // the reference has it, which is where a singer in time would be.
+    //
+    // Asked of the take's audio, not of its pitch track: pYIN takes a
+    // steady tone that repeats exactly, at a period that is no whole
+    // number of samples, for one some octaves lower (247.5 Hz for 61.9),
+    // and a transposed test tone is such a tone. So is one made at that
+    // pitch with nothing above 20 kHz, which no shifter has touched
+    void transposed_music_keeps_its_time_in_a_take() {
+        FakeAudioIO::Config config;
+        config.playbackLatency = 2 * 4096;
+        config.recordLatency = 4096;
+        config.inputDelay = 3 * 4096;
+        config.loopback = true;
+        makeWindow(config, true, false);
+        m_window->setPlayReferenceWhileRecording(true);
+        const auto reference = partedNotes(0.75, 0.75);
+        openReference(writeWav(reference));
+        if (QTest::currentTestFailed()) return;
+
+        for (int i = 0; i < 2; ++i) m_window->transposeUpAction()->trigger();
+        take(2200);
+        if (QTest::currentTestFailed()) return;
+
+        // The take was made at the transposition that was set before there
+        // was one
+        QCOMPARE(m_window->takes()->getTakeCount(), 1);
+        QCOMPARE(m_window->takes()->getTransposition(), 2);
+
+        QVERIFY(takeAudio());
+        QTRY_VERIFY(takeAudio()->isReady());
+        const auto sound = takeSound();
+        for (double at : { 0.3, 1.0 }) {
+            double was = loudestHz(reference, at);
+            double heardAs = loudestHz(sound, at);
+            double off = TestSignals::centsBetween(heardAs, transposed(was, 2));
+            QVERIFY2(std::fabs(off) < 10.0,
+                     qPrintable(QString("the music was %1 Hz %2 s in, %3 "
+                                        "cents off (%4 in the reference)")
+                                .arg(heardAs).arg(at).arg(off).arg(was)));
+        }
+
+        // Within a hop, as two are a block of the device's
+        sv::sv_frame_t want = noteStart(reference, 0.75);
+        sv::sv_frame_t began = noteStart(sound, 0.75);
+        QVERIFY(std::llabs(want - sv::sv_frame_t(0.75 * rate)) <= hop);
+        QVERIFY(began > 0);
+        QVERIFY2(std::llabs(began - want) <= hop,
+                 qPrintable(QString("the high note was heard at %1, and is "
+                                    "at %2 in the reference")
+                            .arg(began).arg(want)));
+    }
+
+    // The same after playback has been elsewhere in the song, as it has
+    // when the singer listened first and went back to the start to sing:
+    // the take begins with the start of the song, and is not late by what
+    // had been buffered from where playback had stopped
+    void transposed_take_after_playing_elsewhere_is_in_time() {
+        FakeAudioIO::Config config;
+        config.playbackLatency = 2 * 4096;
+        config.recordLatency = 4096;
+        config.inputDelay = 3 * 4096;
+        config.loopback = true;
+        makeWindow(config, true, false);
+        m_window->setPlayReferenceWhileRecording(true);
+        // Silence, a low note from 0.5 s on, silence, and a high one
+        auto song = silence(0.5);
+        const auto notes = partedNotes(1.0, 1.0);
+        song.insert(song.end(), notes.begin(), notes.end());
+        openReference(writeWav(song));
+        if (QTest::currentTestFailed()) return;
+        for (int i = 0; i < 2; ++i) m_window->transposeUpAction()->trigger();
+
+        size_t began = 0;
+        playFrom(sv::sv_frame_t(1.7 * rate), began);
+        if (QTest::currentTestFailed()) return;
+        waitUntilPlayed(began + size_t(0.2 * rate));
+        if (QTest::currentTestFailed()) return;
+        m_window->doPlay();
+        m_window->seekTo(0);
+        take(1300);
+        if (QTest::currentTestFailed()) return;
+
+        QVERIFY(takeAudio());
+        QTRY_VERIFY(takeAudio()->isReady());
+        const auto sound = takeSound();
+        const sv::sv_frame_t want = noteStart(song, 0.5);
+        sv::sv_frame_t heard = -1;
+        for (double at = 0.5; heard < 0 && at < 1.0; at += 0.05) {
+            heard = noteStart(sound, at);
+        }
+        const double other = amplitudeAt(sound, 0, size_t(0.15 * rate),
+                                         transposed(highHz, 2));
+        const QString detail =
+            QString("the low note is at %1 in the take and at %2 in the "
+                    "reference, and the high one at a level of %3 in what "
+                    "should be silence").arg(heard).arg(want).arg(other);
+        QVERIFY2(heard > 0 && std::llabs(heard - want) <= hop,
+                 qPrintable(detail));
+        QVERIFY2(other < 0.01, qPrintable(detail));
+    }
+
+    // A take into a selection, with a pre-roll, at the song's own key and
+    // at another: both start and end where the selection does, and both
+    // have the music where it is in the song. The music is picked up in
+    // the middle here, where the test above has it from the start
+    void transposed_take_into_a_selection_is_placed_as_any_other() {
+        const double leadIn = 0.4, P = 0.8, E = 1.5, onset = 1.1;
+        FakeAudioIO::Config config;
+        config.playbackLatency = 2 * 4096;
+        config.recordLatency = 4096;
+        config.inputDelay = 3 * 4096;
+        config.loopback = true;
+        makeWindow(config, true, false);
+        m_window->setPlayReferenceWhileRecording(true);
+        m_window->setRecordIntoSelection(true);
+        setPreRollSeconds(leadIn);
+        m_window->setPreRoll(true);
+        openReference(writeWav(partedNotes(onset, 1.2)));
+        if (QTest::currentTestFailed()) return;
+        const Coverage::Range selection(sv::sv_frame_t(P * rate),
+                                        sv::sv_frame_t(E * rate));
+        m_window->selectRange(selection.start, selection.end);
+
+        struct Heard {
+            sv::sv_frame_t first = -1, last = -1, noteAt = -1;
+            double lowNote = 0.0, highNote = 0.0;
+        };
+        auto takeAt = [&](int semitones, Heard &heard) {
+            startTake();
+            if (QTest::currentTestFailed()) return;
+            QCOMPARE(m_window->takePreRoll(), sv::sv_frame_t(leadIn * rate));
+            QTRY_VERIFY_WITH_TIMEOUT
+                (!m_window->recordTarget()->isRecording(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(analysed(m_window->analyser2()), 30000);
+            QCOMPARE(m_window->takes()->getTransposition(), semitones);
+
+            auto ranges = m_window->takes()->getCoverage().getRanges();
+            QCOMPARE(int(ranges.size()), 1);
+            QCOMPARE(ranges[0], selection);
+            auto wave = takeAudio();
+            QVERIFY(wave);
+            QTRY_VERIFY(wave->isReady());
+            QCOMPARE(wave->getFrameCount(), selection.end);
+
+            soundInTake(0, selection.end, heard.first, heard.last);
+            const auto sound = takeSound();
+            heard.noteAt = noteStart(sound, onset);
+            heard.lowNote = loudestHz(sound, P + 0.01);
+            heard.highNote = loudestHz(sound, onset + 0.1);
+        };
+
+        Heard plain, moved;
+        takeAt(0, plain);
+        if (QTest::currentTestFailed()) return;
+        m_window->doNewEmptyTake();
+        for (int i = 0; i < 3; ++i) m_window->transposeDownAction()->trigger();
+        takeAt(-3, moved);
+        if (QTest::currentTestFailed()) return;
+
+        // What the take at 0 is compared with, for it to mean anything
+        QVERIFY(std::llabs(plain.noteAt - sv::sv_frame_t(onset * rate)) <= hop);
+        QVERIFY(plain.first >= selection.start);
+        QVERIFY(plain.last >= selection.end - hop);
+
+        QString detail = QString("sound over [%1,%2] and the high note at %3 "
+                                 "at 0; over [%4,%5] and at %6 at -3")
+            .arg(plain.first).arg(plain.last).arg(plain.noteAt)
+            .arg(moved.first).arg(moved.last).arg(moved.noteAt);
+        QVERIFY2(std::llabs(moved.first - plain.first) <= hop &&
+                 std::llabs(moved.last - plain.last) <= hop &&
+                 std::llabs(moved.noteAt - plain.noteAt) <= hop,
+                 qPrintable(detail));
+
+        double lowOff = TestSignals::centsBetween
+            (moved.lowNote, transposed(plain.lowNote, -3));
+        double highOff = TestSignals::centsBetween
+            (moved.highNote, transposed(plain.highNote, -3));
+        QVERIFY2(std::fabs(lowOff) < 10.0 && std::fabs(highOff) < 10.0,
+                 qPrintable(QString("the notes were %1 and %2 Hz at 0, and "
+                                    "%3 and %4 at -3: %5 and %6 cents off")
+                            .arg(plain.lowNote).arg(plain.highNote)
+                            .arg(moved.lowNote).arg(moved.highNote)
+                            .arg(lowOff).arg(highOff)));
+    }
+
+    // The reference's pitch and notes, and the spectrogram under them, are
+    // shown as high as they are heard, and there is no layer more for it.
+    // What they hold stays in the song's key
+    void transposition_moves_what_is_shown_of_the_music() {
+        FakeAudioIO::Config config;
+        config.input = tone(highHz, 3.0);
+        makeWindow(config);
+        QVERIFY(!m_window->transposeUpAction()->isEnabled());
+        openReference(writeWav(tone(lowHz, 1.0)));
+        if (QTest::currentTestFailed()) return;
+
+        Analyser *music = m_window->analyser();
+        AlternatePitchTrack *alt = m_window->alternatePitch();
+        QVERIFY(m_window->transposeUpAction()->isEnabled());
+        QVERIFY(!m_window->transposeToOriginalAction()->isEnabled());
+        QCOMPARE(m_window->transpositionShown(), QString("0"));
+        QCOMPARE(notShownAt(0), QString());
+        const auto pitch = pitchEvents(music);
+        const auto notes = noteEvents(music->getLayer(Analyser::Notes));
+        const int layers = layersInDocument();
+        QVERIFY(!pitch.empty() && !notes.empty());
+        m_window->discardModifications();
+
+        m_window->transposeUpAction()->trigger();
+        QVERIFY(m_window->isDocumentModified());
+        QCOMPARE(m_window->transpositionShown(), QString("+1"));
+        QCOMPARE(notShownAt(1), QString());
+        QVERIFY(!alt->isShown());
+        QCOMPARE(layersInDocument(), layers);
+
+        // The octaves come on top, in a track of their own
+        m_window->doToggleAlternatePitch();
+        QVERIFY(alt->isShown());
+        QVERIFY(alternateMatchesReference());
+        QCOMPARE(notShownAt(1), QString());
+        m_window->transposeDownAction()->trigger();
+        m_window->transposeDownAction()->trigger();
+        QCOMPARE(notShownAt(-1), QString());
+        m_window->doStepAlternatePitch(true);
+        QVERIFY(alternateMatchesReference());
+        QCOMPARE(notShownAt(-1), QString());
+        m_window->doToggleAlternatePitch();
+        QVERIFY(!alt->isShown());
+
+        // The reference is what is sung to, and stays on show
+        sv::Pane *pane = m_window->paneStack()->getPane(0);
+        sv::Layer *reference = music->getLayer(Analyser::PitchTrack);
+        startTake();
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(!reference->isLayerDormant(pane));
+        QCOMPARE(notShownAt(-1), QString());
+        // Not to be moved under the singer
+        for (QAction *action : { m_window->transposeUpAction(),
+                                 m_window->transposeDownAction(),
+                                 m_window->transposeUpOctaveAction(),
+                                 m_window->transposeToOriginalAction() }) {
+            QVERIFY(!action->isEnabled());
+        }
+        waitForSomethingRecorded();
+        stopTake();
+        if (QTest::currentTestFailed()) return;
+        QCOMPARE(notShownAt(-1), QString());
+
+        // The key is free to change with singing in the take, which stays
+        // as it is
+        TakeSnapshot before = snapshotTake();
+        QVERIFY(m_window->transposeToOriginalAction()->isEnabled());
+        m_window->transposeToOriginalAction()->trigger();
+        QCOMPARE(m_window->playSource()->getTransposition(), 0.0);
+        QCOMPARE(notShownAt(0), QString());
+        verifyTakeMatches(before);
+        if (QTest::currentTestFailed()) return;
+
+        // Undo is for the recording: the key is none of its business
+        m_window->transposeUpAction()->trigger();
+        QVERIFY(undoOnce() != "");
+        QCOMPARE(m_window->takes()->getTransposition(), 1);
+        QCOMPARE(notShownAt(1), QString());
+
+        QCOMPARE(pitchEvents(music), pitch);
+        QCOMPARE(noteEvents(music->getLayer(Analyser::Notes)), notes);
+        verifyPlaySourceClean();
+    }
+
+    // Layers that come while the music is transposed: the reference
+    // analysed again, and the candidates of a region outlined in it. That
+    // region is of the song as it is, whatever it is shown as
+    void an_analysis_while_transposed_is_shown_with_it() {
+        makeWindow(FakeAudioIO::Config());
+        openReference(writeWav(tone(lowHz, 2.0)));
+        if (QTest::currentTestFailed()) return;
+        Analyser *music = m_window->analyser();
+        for (int i = 0; i < 4; ++i) m_window->transposeUpAction()->trigger();
+
+        sv::Layer *replaced = music->getLayer(Analyser::PitchTrack);
+        m_window->doAnalyseNow();
+        QTRY_VERIFY_WITH_TIMEOUT(analysed(music), 30000);
+        QVERIFY(music->getLayer(Analyser::PitchTrack) != replaced);
+        QCOMPARE(notShownAt(4), QString());
+        auto pitch = pitchEvents(music);
+        const double hz = medianHz(eventsBetween(pitch, sv::sv_frame_t(0.5 * rate),
+                                                 sv::sv_frame_t(1.5 * rate)));
+        QVERIFY2(std::fabs(TestSignals::centsBetween(hz, lowHz)) < 20.0,
+                 qPrintable(QString("%1 Hz").arg(hz)));
+
+        // Outlined around the pitch where it is seen, up and down by two
+        // semitones: it is found there, at the pitch the song has it
+        sv::Pane *pane = m_window->paneStack()->getPane(0);
+        pane->resize(1000, 500); // the window is not on the screen
+        const sv::CoordinateScale scale = pane->getEffectiveVerticalExtents("Hz");
+        const int top = int(scale.getCoordForValue(pane, transposed(lowHz, 6)));
+        const int bottom = int(scale.getCoordForValue(pane,
+                                                      transposed(lowHz, 2)));
+        const int left = pane->getXForFrame(sv::sv_frame_t(0.5 * rate));
+        const int right = pane->getXForFrame(sv::sv_frame_t(1.5 * rate));
+        QVERIFY2(top > 0 && bottom > top + 4 && right > left,
+                 qPrintable(QString("%1 to %2, %3 to %4").arg(left).arg(right)
+                            .arg(top).arg(bottom)));
+        QSignalSpy ready(music, &Analyser::pitchCandidatesReady);
+        emit pane->regionOutlined(QRect(left, top, right - left, bottom - top));
+        QTRY_VERIFY_WITH_TIMEOUT(ready.count() > 0, 30000);
+
+        int candidates = 0;
+        for (int i = 0; i < pane->getLayerCount(); ++i) {
+            sv::Layer *layer = pane->getLayer(i);
+            if (layer->getLayerPresentationName() != "candidate") continue;
+            ++candidates;
+            QCOMPARE(layer->getDisplayRatio(), transposed(1.0, 4));
+            auto model = sv::ModelById::getAs<sv::SparseTimeValueModel>
+                (layer->getModel());
+            QVERIFY(model);
+            const double found = medianHz(model->getAllEvents());
+            QVERIFY2(std::fabs(TestSignals::centsBetween(found, lowHz)) < 20.0,
+                     qPrintable(QString("%1 Hz").arg(found)));
+        }
+        QVERIFY2(candidates > 0, "nothing was found in the region");
+    }
+
+    void transposition_stops_at_two_octaves() {
+        makeWindow(FakeAudioIO::Config());
+        openReference(writeWav(tone(lowHz, 1.0)));
+        if (QTest::currentTestFailed()) return;
+
+        // Up as far as it goes and down again, by octaves
+        QAction *up = m_window->transposeUpOctaveAction();
+        QAction *down = m_window->transposeDownOctaveAction();
+        for (int semitones : { 12, 24 }) {
+            QVERIFY(up->isEnabled());
+            up->trigger();
+            QCOMPARE(m_window->takes()->getTransposition(), semitones);
+            QCOMPARE(m_window->playSource()->getTransposition(),
+                     double(semitones));
+            QCOMPARE(notShownAt(semitones), QString());
+        }
+        QVERIFY(!up->isEnabled());
+        QVERIFY(!m_window->transposeUpAction()->isEnabled());
+        for (int semitones : { 12, 0, -12, -24 }) {
+            QVERIFY(down->isEnabled());
+            down->trigger();
+            QCOMPARE(m_window->takes()->getTransposition(), semitones);
+            QCOMPARE(notShownAt(semitones), QString());
+        }
+        QVERIFY(!down->isEnabled());
+        QVERIFY(!m_window->transposeDownAction()->isEnabled());
+        QVERIFY(m_window->transposeUpAction()->isEnabled());
+
+        // Less than an octave from the end, an octave would go past it
+        m_window->transposeUpAction()->trigger();
+        QVERIFY(m_window->transposeDownAction()->isEnabled());
+        QVERIFY(!down->isEnabled());
+    }
+
+    // One take in the song's own key and another in the singer's: each is
+    // switched to with its music, and both come back with the session
+    void transposition_belongs_to_the_take() {
+        FakeAudioIO::Config config;
+        config.input = tone(highHz, 4.0);
+        makeWindow(config);
+        openReference(writeWav(tone(lowHz, 1.5)));
+        if (QTest::currentTestFailed()) return;
+
+        take(600);
+        if (QTest::currentTestFailed()) return;
+        m_window->doNewEmptyTake();
+        m_window->transposeUpAction()->trigger();
+        m_window->transposeUpAction()->trigger();
+        take(600);
+        if (QTest::currentTestFailed()) return;
+        sv::ModelId singing = m_window->analyser2()->getMainModelId();
+        QVERIFY(!singing.isNone());
+
+        auto verifyAt = [&](int semitones) {
+            QCOMPARE(m_window->playSource()->getTransposition(),
+                     double(semitones));
+            QCOMPARE(m_window->transpositionShown(),
+                     SingingTakes::transpositionText(semitones));
+            QCOMPARE(notShownAt(semitones), QString());
+        };
+
+        verifyAt(2);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->doSwitchToTake(0));
+        verifyAt(0);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->doSwitchToTake(1));
+        verifyAt(2);
+        if (QTest::currentTestFailed()) return;
+
+        // Another go is in the same key, and so is a copy
+        m_window->doNewEmptyTake();
+        verifyAt(2);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->doDeleteTakeAt(2));
+        verifyAt(2);
+        if (QTest::currentTestFailed()) return;
+
+        // The files the session names are the songs' own and the takes':
+        // transposing writes none
+        QString session = m_dir.filePath("transposed.ton");
+        QVERIFY(m_window->saveSessionFile(session));
+        QCOMPARE(int(wavsIn(TakesFile::takesFolder(session)).size()), 2);
+        QByteArray document = sessionDocument(session);
+        QCOMPARE(int(document.count("transpose=\"2\"")), 1);
+
+        // Nothing of it stays for the next song
+        m_window->doCloseSession();
+        openReference(writeWav(tone(highHz, 1.0)));
+        if (QTest::currentTestFailed()) return;
+        verifyAt(0);
+        if (QTest::currentTestFailed()) return;
+
+        reopenSession(session);
+        if (QTest::currentTestFailed()) return;
+        verifyAt(2);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(!m_window->alternatePitchAction()->isChecked());
+        QVERIFY(!m_window->isDocumentModified());
+        QVERIFY(m_window->doSwitchToTake(0));
+        verifyAt(0);
+        if (QTest::currentTestFailed()) return;
+
+        // Deleting it goes to the neighbour's
+        QVERIFY(m_window->doDeleteTakeAt(0));
+        verifyAt(2);
+        verifyPlaySourceClean();
+    }
+
+    // With the octaves on, their layer is saved as it always was, in the
+    // song's key, and is shown in the take's again; and a session with no
+    // take yet keeps the transposition as well
+    void transposition_with_octaves_session_round_trip() {
+        makeWindow(FakeAudioIO::Config());
+        openReference(writeWav(tone(lowHz, 1.0)));
+        if (QTest::currentTestFailed()) return;
+
+        m_window->doToggleAlternatePitch();
+        m_window->transposeUpAction()->trigger();
+        QVERIFY(alternateMatchesReference());
+        QCOMPARE(notShownAt(1), QString());
+        QCOMPARE(m_window->takes()->getTakeCount(), 0);
+
+        QString session = m_dir.filePath("transposed-octaves.ton");
+        QVERIFY(m_window->saveSessionFile(session));
+        reopenSession(session);
+        if (QTest::currentTestFailed()) return;
+
+        QCOMPARE(m_window->takes()->getTakeCount(), 0);
+        QCOMPARE(m_window->takes()->getTransposition(), 1);
+        QCOMPARE(m_window->playSource()->getTransposition(), 1.0);
+        QVERIFY(m_window->alternatePitchAction()->isChecked());
+        QCOMPARE(m_window->alternatePitch()->getOctaves(), -1);
+        QCOMPARE(alternateLayersInDocument(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(alternateMatchesReference(), 5000);
+        QCOMPARE(notShownAt(1), QString());
+    }
+
+    // Undone back to where it was saved, a session has nothing to save --
+    // but for a new key, which no undo takes back and which would be lost
+    // without a word
+    void a_new_key_is_still_to_be_saved_after_an_undo() {
+        FakeAudioIO::Config config;
+        config.input = tone(highHz, 3.0);
+        makeWindow(config);
+        openReference(writeWav(tone(lowHz, 2.0)));
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->doSaveSessionAs(m_dir.filePath("new-key.ton")));
+        take(500);
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(m_window->isDocumentModified());
+
+        QCOMPARE(undoOnce(), QString("Record Singing"));
+        QVERIFY(!m_window->isDocumentModified());
+
+        QCOMPARE(redoOnce(), QString("Record Singing"));
+        m_window->transposeUpAction()->trigger();
+        QCOMPARE(undoOnce(), QString("Record Singing"));
+        QCOMPARE(m_window->takes()->getTransposition(), 1);
+        QVERIFY2(m_window->isDocumentModified(),
+                 "the session is taken for saved, and its key is not");
+
+        // Once it is saved, an undo is again all there is to it
+        m_window->doSaveSession();
+        QVERIFY(!m_window->isDocumentModified());
+        QCOMPARE(redoOnce(), QString("Record Singing"));
+        QVERIFY(m_window->isDocumentModified());
+        QCOMPARE(undoOnce(), QString("Record Singing"));
+        QVERIFY(!m_window->isDocumentModified());
     }
 
     void alternate_pitch_session_round_trip() {

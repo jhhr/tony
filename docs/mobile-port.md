@@ -257,8 +257,12 @@ it, which is how it is tested. It is not kept in the settings.
   toggle, in the bottom toolbars.
 - Switching off puts back exactly what switching on changed, except the tool mode, which
   stays Navigate.
-- The toolbar is about 700 dp wide: on a screen narrower than that in landscape, its last
-  buttons go into the toolbar's » menu.
+- On a screen in landscape narrower than the toolbar, its last buttons go into the
+  toolbar's » menu. It was about 700 dp wide when it was made; since then the input meter
+  has joined it, and with the tests' fonts on Linux it is 842 to 881 dp (2026-12-23), so
+  that at the phone's 817 the button for the bottom toolbars is behind the ». How wide it
+  is with the phone's own fonts is still to be seen
+  ([manual-checklist.md](manual-checklist.md), section 6).
 - Landscape only: the Android manifest's `sensorLandscape`.
 
 ### Touch

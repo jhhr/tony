@@ -60,6 +60,8 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QLabel>
+#include <QLayout>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -69,8 +71,10 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 
 #include <cmath>
+#include <limits>
 #include <functional>
 #include <map>
 #include <set>
@@ -719,11 +723,19 @@ private slots:
         startTake();
         if (QTest::currentTestFailed()) return;
 
-        // The most the newest dot may trail the cursor by: the latency of
-        // the device, YIN's window and the delivery of the dots, with room
-        // to spare. A dot a whole latency out, or one at the take's own
-        // frame rather than the song's, is far more than this
-        const sv::sv_frame_t lag = frames(0.3);
+        // How far the newest dot trails the cursor, less the take's start
+        // gap: the cursor runs from when the recording began, the dots are
+        // placed from when the reference was heard. How long playback took
+        // to start is no matter of the dots, and it is 150 to 240 ms with
+        // Ubuntu's Qt 6.4 (docs/testing.md). What is left is the latency of
+        // the device, YIN's window and the delivery of the dots, about a
+        // tenth of a second, and as much again is to spare; the delivery
+        // goes by timers, so more where they run late, up to 0.3 s. A dot a
+        // whole latency out, or one at the take's own frame rather than
+        // the song's, is far more than this
+        auto mostBehind = [](double late) {
+            return frames(std::min(0.3, 0.1 + 0.1 * late));
+        };
         sv::Pane *pane = pane0();
         QElapsedTimer timer;
         timer.start();
@@ -739,7 +751,7 @@ private slots:
         int pages = 0, looked = 0;
         int firstPageStart = -1;
         bool sawFirstDots = false;
-        sv::sv_frame_t worstLag = 0;
+        sv::sv_frame_t worstOver = std::numeric_limits<sv::sv_frame_t>::lowest();
         QString worst;
 
         while (timer.elapsed() < 3000) {
@@ -785,20 +797,26 @@ private slots:
                                         "frame %2, ahead of the cursor at %3")
                                 .arg(timer.elapsed()).arg(newest)
                                 .arg(cursor)));
-            if (cursor - newest > worstLag) {
-                worstLag = cursor - newest;
+            const sv::sv_frame_t gap = m_window->takeLatency().startGap;
+            const sv::sv_frame_t behind = cursor - newest - gap;
+            if (behind - mostBehind(late) > worstOver) {
+                worstOver = behind - mostBehind(late);
                 sv::sv_frame_t inModel = -1;
                 if (auto model = sv::ModelById::getAs<sv::SparseTimeValueModel>
                     (m_window->realtimeModelId())) {
                     auto all = model->getAllEvents();
                     if (!all.empty()) inModel = all.back().getFrame();
                 }
+                auto ms = [](sv::sv_frame_t f) {
+                    return QString::number(double(f) * 1000.0 / rate, 'f', 0);
+                };
                 worst = QString("%1 ms into the take the newest dot drawn is "
-                                "%2 ms behind the cursor; the newest in the "
-                                "model is %3 ms behind it")
-                    .arg(timer.elapsed())
-                    .arg(double(cursor - newest) * 1000.0 / rate, 0, 'f', 0)
-                    .arg(double(cursor - inModel) * 1000.0 / rate, 0, 'f', 0);
+                                "%2 ms behind the cursor, and the newest in "
+                                "the model %3 ms, besides a start gap of %4 "
+                                "ms; at most %5 ms was expected")
+                    .arg(timer.elapsed()).arg(ms(behind))
+                    .arg(ms(cursor - inModel - gap)).arg(ms(gap))
+                    .arg(ms(mostBehind(late)));
             }
 
             // The first dots of the take are at P, where the singing began
@@ -820,7 +838,7 @@ private slots:
                  "whether the pane follows it was not seen");
         saveWindowShot("during");
         qInfo("%s", qPrintable(worst));
-        QVERIFY2(worstLag <= lag, qPrintable(worst));
+        QVERIFY2(worstOver <= 0, qPrintable(worst));
 
         // The dots stay until the take's pitch track is there, which is
         // drawn over the same place in the same orange: at no moment is
@@ -1484,6 +1502,10 @@ private slots:
                  "the take combo can be used during a take");
         QVERIFY2(takeItemsEnabled() == 0,
                  "items of the Takes menu can be used during a take");
+        QVERIFY2(!m_window->transposeUpAction()->isEnabled() &&
+                 !m_window->transposeDownAction()->isEnabled() &&
+                 !m_window->transpositionLabel()->isEnabled(),
+                 "the toolbar's Transpose is not grey during a take");
         m_window->selectRange(0, frames(0.3));
         QVERIFY(!erase->isEnabled());
         QVERIFY(!select->isEnabled());
@@ -1505,6 +1527,10 @@ private slots:
         QVERIFY(select->isEnabled());
         QVERIFY(m_window->takeCombo()->isEnabled());
         QVERIFY(takeItemsEnabled() > 0);
+        QVERIFY(m_window->transposeMenu()->menuAction()->isEnabled());
+        QVERIFY(m_window->transposeUpAction()->isEnabled());
+        QVERIFY(m_window->transposeDownAction()->isEnabled());
+        QVERIFY(m_window->transpositionLabel()->isEnabled());
 
         // No selection, nothing to erase
         m_window->clearSelections();
@@ -1946,6 +1972,206 @@ private slots:
         stopTake();
         if (QTest::currentTestFailed()) return;
         QVERIFY(countAbove(grabPane(), 0, image.width(), isFaded) > 0);
+    }
+
+    // The music transposed: the pitch track, the notes and the spectrogram
+    // are all drawn where the pane's scale has the pitch that is heard,
+    // and so stay on one another, and nothing is left where they were
+    void music_is_drawn_where_it_is_heard() {
+        makeWindow(FakeAudioIO::Config());
+        if (QTest::currentTestFailed()) return;
+        const double hz = 330.0;
+        openReference(writeWav(TestSignals::sine(hz, rate, int(3 * rate),
+                                                 0.5)));
+        if (QTest::currentTestFailed()) return;
+        showSeconds(0.0, 3.0);
+
+        // One at a time, so that what is dark in the pane is that
+        sv::Pane *pane = pane0();
+        Analyser *music = m_window->analyser();
+        const std::vector<Analyser::Component> shown {
+            Analyser::Spectrogram, Analyser::PitchTrack, Analyser::Notes };
+        auto showOnly = [&](Analyser::Component only) {
+            music->getLayer(Analyser::Audio)->showLayer(pane, false);
+            for (auto c : shown) {
+                music->getLayer(c)->showLayer(pane, c == only);
+            }
+        };
+
+        // How much darker than the pane is on the whole it is around the
+        // row of a frequency, and where the middle of that is
+        const int x = pane->getXForFrame(sv::sv_frame_t(1.5 * rate));
+        struct Dark { double by; double row; };
+        auto darkAt = [&](double at) {
+            const QImage image = grabPane();
+            const double row = pane->getEffectiveVerticalExtents("Hz")
+                .getCoordForValue(pane, at);
+            double sum = 0.0, weighted = 0.0, darkest = 0.0;
+            for (int y = std::max(0, int(row) - 14);
+                 y < std::min(image.height(), int(row) + 15); ++y) {
+                const double dark = 255 - qGray(image.pixel(x, y));
+                sum += dark;
+                weighted += dark * y;
+                darkest = std::max(darkest, dark);
+            }
+            return Dark { darkest, sum > 0.0 ? weighted / sum - row : 1000.0 };
+        };
+
+        // The numbers and the piano along the left, which the spectrogram
+        // paints: they are of what is heard, and do not move
+        QImage scaleAtNone;
+        auto scaleShown = [&]() { return grabPane().copy(0, 0, 45, 400); };
+
+        for (int semitones : { 0, 5, -7 }) {
+            while (m_window->takes()->getTransposition() < semitones) {
+                m_window->transposeUpAction()->trigger();
+            }
+            while (m_window->takes()->getTransposition() > semitones) {
+                m_window->transposeDownAction()->trigger();
+            }
+            const double heard = hz * std::pow(2.0, semitones / 12.0);
+            for (auto c : shown) {
+                showOnly(c);
+                Dark there { 0.0, 0.0 };
+                // The spectrogram is painted a part at a time
+                for (int i = 0; i < 50 && there.by < 80.0; ++i) {
+                    QTest::qWait(40);
+                    there = darkAt(heard);
+                }
+                const QString detail =
+                    QString("component %1 at %2 semitones: %3 dark, %4 rows "
+                            "off").arg(int(c)).arg(semitones).arg(there.by)
+                    .arg(there.row);
+                QVERIFY2(there.by >= 80.0 && std::fabs(there.row) < 3.0,
+                         qPrintable(detail));
+                if (semitones != 0) {
+                    QVERIFY2(darkAt(hz).by < 0.5 * there.by,
+                             qPrintable("still where it was: " + detail));
+                }
+            }
+
+            // And what the spectrogram says under the pointer
+            const double row = pane->getEffectiveVerticalExtents("Hz")
+                .getCoordForValue(pane, heard);
+            QPoint at(x, int(row));
+            const QString text = music->getLayer(Analyser::Spectrogram)
+                ->getFeatureDescription(pane, at);
+            const double said = text.section("Bin Frequency:", 1)
+                .trimmed().section(' ', 0, 0).toDouble();
+            QVERIFY2(std::fabs(said / heard - 1.0) < 0.03, qPrintable(text));
+
+            for (auto c : shown) music->getLayer(c)->showLayer(pane, true);
+            QTest::qWait(200);
+            if (semitones == 0) {
+                scaleAtNone = scaleShown();
+                QVERIFY(countAbove(scaleAtNone, 0, 45, [](QRgb p) {
+                    return qGray(p) < 100; }) > 200);
+            } else {
+                QVERIFY2(scaleShown() == scaleAtNone, "the scale has moved");
+            }
+            saveShot(QString("at%1").arg(semitones), grabPane());
+        }
+    }
+
+    // The toolbar's Transpose group: its buttons show their signs, and
+    // stay under the pointer whatever the value between them
+    void transpose_buttons_stay_put() {
+        makeWindow(FakeAudioIO::Config());
+        if (QTest::currentTestFailed()) return;
+        openReference(writeWav(tone(lowHz, 1.0)));
+        if (QTest::currentTestFailed()) return;
+
+        QToolBar *bar = m_window->findChild<QToolBar *>("Show and Play");
+        QVERIFY(bar);
+        // Wide enough for all of it
+        m_window->resize(m_window->width() - bar->width() +
+                         bar->sizeHint().width(), m_window->height());
+        QCoreApplication::processEvents();
+
+        auto down = qobject_cast<QToolButton *>
+            (bar->widgetForAction(m_window->transposeDownAction()));
+        auto up = qobject_cast<QToolButton *>
+            (bar->widgetForAction(m_window->transposeUpAction()));
+        QLabel *value = m_window->transpositionLabel();
+        QVERIFY(down && up);
+        QVERIFY(down->isVisible() && up->isVisible() && value->isVisible());
+        QCOMPARE(down->text(), QString(QChar(0x2212)));
+        QCOMPARE(up->text(), QString("+"));
+
+        auto places = [&]() {
+            QList<QRect> places;
+            for (QAction *action : bar->actions()) {
+                places.push_back(bar->widgetForAction(action)->geometry());
+            }
+            return places;
+        };
+        const QList<QRect> before = places();
+        QCOMPARE(m_window->transpositionShown(), QString("0"));
+
+        m_window->transposeDownOctaveAction()->trigger();
+        m_window->transposeDownOctaveAction()->trigger();
+        for (int semitones = SingingTakes::minTransposition;
+             semitones <= SingingTakes::maxTransposition; ++semitones) {
+            const QString text = SingingTakes::transpositionText(semitones);
+            QCOMPARE(m_window->transpositionShown(), text);
+            QVERIFY2(value->sizeHint().width() <= value->width(),
+                     qPrintable(QString("%1 needs %2 pixels and has %3")
+                                .arg(text).arg(value->sizeHint().width())
+                                .arg(value->width())));
+            QCoreApplication::processEvents();
+            QVERIFY2(places() == before,
+                     qPrintable("the toolbar's buttons moved at " + text));
+            m_window->transposeUpAction()->trigger();
+        }
+    }
+
+    // The Transpose group puts nothing away that was on the toolbar
+    // before it: at the width that held the other groups at their usual
+    // distance, they come closer together to make room for it
+    void transpose_group_puts_nothing_off_the_toolbar() {
+        makeWindow(FakeAudioIO::Config());
+        if (QTest::currentTestFailed()) return;
+
+        QToolBar *bar = m_window->findChild<QToolBar *>("Show and Play");
+        QVERIFY(bar);
+        const QList<QAction *> actions = bar->actions();
+        const int down = actions.indexOf(m_window->transposeDownAction());
+        QVERIFY(down >= 2);
+        QCOMPARE(actions.indexOf(m_window->transposeUpAction()), down + 2);
+
+        // The gap, the label, the two buttons and the value
+        int group = 0;
+        for (int i = down - 2; i <= down + 2; ++i) {
+            group += bar->widgetForAction(actions[i])->sizeHint().width() +
+                bar->layout()->spacing();
+        }
+        const int besides = m_window->width() - bar->width();
+        const int whole = bar->sizeHint().width();
+
+        auto hidden = [&]() {
+            int n = 0;
+            for (QAction *action : actions) {
+                if (!bar->widgetForAction(action)->isVisible()) ++n;
+            }
+            return n;
+        };
+        QWidget *gap = bar->widgetForAction(actions[down - 2]);
+
+        m_window->resize(besides + whole - group, m_window->height());
+        QCoreApplication::processEvents();
+        QCOMPARE(bar->width(), whole - group);
+        QVERIFY2(hidden() == 0,
+                 qPrintable(QString("%1 items of the toolbar are put away "
+                                    "at %2 pixels, where it held all but the "
+                                    "Transpose group's %3")
+                            .arg(hidden()).arg(bar->width()).arg(group)));
+        QVERIFY(gap->width() > 0 && gap->width() < gap->sizeHint().width());
+
+        // With room for all of it, the usual distance
+        m_window->resize(besides + whole, m_window->height());
+        QCoreApplication::processEvents();
+        QCOMPARE(hidden(), 0);
+        QCOMPARE(gap->width(), gap->sizeHint().width());
     }
 
     // Checklist: pre-roll less than 3 s from the start of the song: a

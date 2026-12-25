@@ -190,6 +190,16 @@ L is the **round trip** plus the **start gap**, both in frames of the recording.
   `setStartFrame(-L)` on the model is the old route; `TestLatencyShift` and
   `shift_aligns_onset` still cover it, and the svapp fork still restores the `start`
   attribute so that older `.ton` files open right.
+- **L is the same however the music is transposed.** The shifter's delay is made up for
+  before the audio gets into the play source's buffers
+  ([architecture.md](architecture.md#transposed-playback)), and if the first block takes
+  longer to be ready, that is in the start gap, as the callback runs with the first block
+  that has audio. What is left is how well Rubber Band keeps time: a note that begins out
+  of silence is heard within about 3 ms of its place up to ±5 semitones, about 4 ms an
+  octave up and 7 ms an octave down, and 6 ms two octaves up. Two octaves down it is 9 ms
+  at the most on average, but single notes that are low to begin with (110 Hz) are up to
+  20 ms late. A step from one unbroken tone to another is heard within about 9 ms, and 13
+  at an octave.
 - L is per take, not per device: each recording measures its start gap afresh. The round
   trip is per device (on Android, per route) and rate. Each start of the stream moves the
   offset between input and output, which the start gap does not see: on the user's PC by

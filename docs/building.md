@@ -12,11 +12,12 @@ Linux and macOS ones build the upstream way. All three run the test suites
 next (`actions/cache`): the libraries, about two thirds of the build, rarely change. The
 Android one builds the APK with the scripts a cloud session uses, and runs no tests. The
 workflows run on pull requests, and on `default` once one is merged into it; a branch with
-no pull request is not built. MSYS2's `mingw64` repository dropped `rubberband` and
-`libid3tag` in October 2026, and by December `serd`, `sord`, `zix` (which `sord` needs) and
-`vamp-plugin-sdk` (which `rubberband` needs), as it has many other packages (`ucrt64` still
-has them): the Windows workflow installs their last `mingw64` builds by URL with `pacman
--U`, and a machine set up afresh needs the same. pacman skips a package whose dependency it
+no pull request is not built. MSYS2's `mingw64` repository has been dropping packages since
+October 2026 (`ucrt64` still has them), by now seventeen that Tony needs, Qt, FFTW, Boost
+and Rubber Band among them: the Windows workflow installs their last `mingw64` builds by URL
+with `pacman -U`, and a machine set up afresh needs the same. When its `setup-msys2` step
+fails with `target not found`, another has gone: move it, and whatever it depends on that
+has gone too, to the `dropped-packages` step. pacman skips a package whose dependency it
 cannot find with only a warning; the workflow's `pacman -Q` afterwards fails instead.
 
 # Building on Windows (MSYS2 MinGW-w64)
@@ -114,6 +115,16 @@ echo "exit:$?" >> tmp/build.log
   After a change to how the dev checks are wired in, set up a `release` build directory
   and build it: it must compile with no `main/dev/` file
   ([calibrate-audio.md](calibrate-audio.md), §6).
+- **`fftw3_threads`**, a library that comes with FFTW, holds the function that has FFTW
+  lock its planner, which Tony needs where Rubber Band uses FFTW as bqfft does
+  ([architecture.md](architecture.md#the-two-fft-libraries)). It is looked for on Linux
+  (Ubuntu's `libfftw3-dev` has it) and on Windows (MSYS2's `fftw` package has it, and
+  `Tony.exe` then loads `libfftw3_threads-3.dll` as well). It is not looked for on macOS or
+  Android, where Rubber Band has another FFT: its own on Android, and vDSP by default on
+  macOS, which was not checked. The summary at the end of `meson setup` says `FFTW planner
+  lock: YES` or `NO`. With a `NO` the build goes on without a word, but Tony can crash when
+  the two libraries make or destroy an FFT at the same time, and the app suite's
+  `shares_fftw_with_bqfft` crashes or hangs: on Linux and Windows, install the library.
 - Windows headers define macros named `near` and `far` (empty), `min`, `max`, `ERROR`, `IN`
   and `OUT`. Do not use them as identifiers: a build on Linux does not catch it, but
   compiling a file there with `-Dnear= -Dfar=` does, for those two.
@@ -181,7 +192,7 @@ Then, from the repository root:
 ninja -j 4 -C build tony pyin.so chp.so test-tony-core test-tony-app test-tony-dev test-pyin > tmp/build.log 2>&1
 echo "exit:$?" >> tmp/build.log; tail -20 tmp/build.log
 deploy/linux/run-tests.sh test-tony-core     # a few seconds
-deploy/linux/run-tests.sh test-tony-app      # under two minutes
+deploy/linux/run-tests.sh test-tony-app      # two and a half minutes
 deploy/linux/run-tests.sh test-tony-dev      # when AGENTS.md says to run it; two minutes
 build/test-pyin > tmp/test-pyin.log 2>&1; echo "exit:$?"   # when pyin/ changed; seconds
 ```
@@ -191,7 +202,8 @@ several processes, each with a shard of every suite ([testing.md](testing.md#run
 `test-pyin` is Boost.Test, not QtTest, and is run as it is.
 The one-process runs of AGENTS.md work too, from `build/`.
 
-Measured on 2026-09-26 (the sharded runs on 2026-09-27 as well):
+Measured on 2026-09-26 (the sharded runs on 2026-09-27 as well), the app suite again on
+2026-12-23:
 
 | | |
 | --- | --- |
@@ -200,7 +212,7 @@ Measured on 2026-09-26 (the sharded runs on 2026-09-27 as well):
 | A session's first build, with the setup script's ccache | 3.7 minutes, in the background |
 | Linking `tony` and the three test executables | 3 s with mold, 12 s with GNU ld |
 | Core suite | 5 to 8 s in eight processes |
-| App suite | 628 s in one process; 98 to 113 s in eight |
+| App suite | 628 s in one process, 98 to 113 s in eight; in December, with more tests, 1017 s and 147 s |
 | Development checks' suite | 444 s in one process; 110 to 121 s in eight |
 
 Why each part is as it is:
@@ -247,7 +259,7 @@ change can be checked without them. The Windows workflow's build and suites are
 `build.bat test` on the Windows machine; the macOS one has no stand-in.
 
 ```sh
-deploy/linux/ci-local.sh linux             # about 12 min, and 4 more for a session's first build
+deploy/linux/ci-local.sh linux             # 20 min or so, and 4 more for a session's first build
 deploy/linux/ci-local.sh --quick linux     # about 3 min, and the same 4
 deploy/linux/ci-local.sh android           # 2 min once Qt for Android is built; see below
 deploy/linux/ci-local.sh all               # Linux, then Android
@@ -258,8 +270,9 @@ deploy/linux/ci-local.sh all               # Linux, then Android
   failed, as the workflow's steps do. `--quick` runs the core and app suites in one
   process per core instead, half of `run-tests.sh`'s default, to load the machine less:
   the tests that share a process are then others ([testing.md](testing.md#running)).
-  Expect `live_dots_under_the_cursor` to fail here either way
-  ([testing.md](testing.md#running)).
+  Expect `calibrate_audio_small_during_a_check` to fail here: with Qt 6.4 in a cloud
+  session the line in the status bar comes out wider than half the window. It passes on
+  CI's runner, and why the two differ has not been looked into.
 - **`android`** runs `deploy/android/`'s five scripts in the workflow's order. The first
   run in a session builds Qt for Android and the C libraries into `/opt/android`, which
   the environment's snapshot cannot hold: about 25 minutes more.

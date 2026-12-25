@@ -192,6 +192,67 @@ private slots:
         QCOMPARE(takes.getActiveIndex(), -1);
     }
 
+    // How the music is transposed belongs to the take, and with no take
+    // to the one that will be made
+    void transposition_belongs_to_the_take() {
+        SingingTakes takes;
+        QCOMPARE(takes.getTransposition(), 0);
+        takes.setTransposition(-2);
+        QCOMPARE(takes.getTransposition(), -2);
+
+        // The first take is made at it, and a second at what the first
+        // has by then
+        takes.addTake();
+        QCOMPARE(takes.getTransposition(), -2);
+        takes.setTransposition(0);
+        takes.addTake();
+        QCOMPARE(takes.getTransposition(), 0);
+        takes.setTransposition(3);
+        QCOMPARE(takes.getTake(0)->transposition, 0);
+        QCOMPARE(takes.getTake(1)->transposition, 3);
+
+        takes.setActiveIndex(0);
+        QCOMPARE(takes.getTransposition(), 0);
+        takes.setActiveIndex(1);
+        QCOMPARE(takes.getTransposition(), 3);
+
+        takes.duplicateActiveTake();
+        QCOMPARE(takes.getTransposition(), 3);
+
+        // What is recorded, erased or undone in a take is another matter
+        takes.setWholeFileTake("/somewhere/sung.wav", 1000);
+        takes.restoreTake("", Coverage());
+        QCOMPARE(takes.getTransposition(), 3);
+
+        // Every take deleted: the music stays as it was heard last
+        takes.removeTake(2);
+        takes.removeTake(1);
+        QCOMPARE(takes.getTransposition(), 0);
+        takes.setTransposition(1);
+        takes.removeTake(0);
+        QCOMPARE(takes.getTakeCount(), 0);
+        QCOMPARE(takes.getTransposition(), 1);
+
+        takes.clear();
+        QCOMPARE(takes.getTransposition(), 0);
+    }
+
+    void transposition_has_limits() {
+        SingingTakes takes;
+        takes.setTransposition(24);
+        QCOMPARE(takes.getTransposition(), 24);
+        takes.setTransposition(25);
+        QCOMPARE(takes.getTransposition(), 24);
+        takes.addTake();
+        takes.setTransposition(-40);
+        QCOMPARE(takes.getTransposition(), -24);
+
+        QCOMPARE(SingingTakes::transpositionText(0), QString("0"));
+        QCOMPARE(SingingTakes::transpositionText(2), QString("+2"));
+        QCOMPARE(SingingTakes::transpositionText(-3),
+                 QString(QChar(0x2212)) + "3");
+    }
+
     // The first recording of a session records into a take of its own,
     // without anyone having to ask for one
     void first_recording_makes_a_take() {

@@ -6,8 +6,8 @@ commands are in [AGENTS.md](../AGENTS.md).
 
 | Executable | Links | Suites | Time |
 | --- | --- | --- | --- |
-| `test-tony-core` | `tony_core`, svcore, pyin's `YinUtil.cpp` as the YIN reference. `QCoreApplication`, no GUI. | `TestAndroidFiles`, `TestRealtimeYin`, `TestRealtimePitchTracker`, `TestOctaveSlips`, `TestPitchCandidates`, `TestVoiceThreshold`, `TestInputChannel`, `TestInputDevice`, `TestInputLevel`, `TestRecordingAlignment`, `TestVoiceGate`, `TestLatencyShift`, `TestCoverage`, `TestDecodedPcm`, `TestLogFile`, `TestPinchZoom`, `TestPopupArea`, `TestStreamLatency`, `TestTakeAudio`, `TestTakeEvents`, `TestSingingTakes`, `TestAnalysisSettings`, `TestTakesFile`, `TestVoiceTracks`, `TestTakeTiming`, `TestVerticalZoom`, `TestSongScroll`, `TestLyrics`, `TestLyricsTtml`, `TestLyricsEdit`, `TestLatencyCheck`, `TestLatencyCalibration`, `TestAudioDriverSettings`, `TestPlaybackSettings`, `TestTakeDiff`, `TestLiveDotsFeed`, `TestRunSuite` | seconds |
-| `test-tony-app` | `tony_app` + `tony_core`, a real `MainWindow` on the offscreen platform, the real pYIN plugin, `FakeAudioIO`, and Tony's icons (`tony.qrc`: without them every toolbar button is as wide as its text, and `TestCompactLayout` needs the real sizes). | `TestSingingDocument`, `TestViewCache`, `TestSingingAnalysis`, `TestLyricsLayer`, `TestPlotSize`, `TestRecordWorkflow`, `TestTouchGestures`, `TestUiChecks`, `TestCompactLayout`, `TestTouchMenuStyle`, `TestAudioCheck` | on Linux about 10.5 minutes in one process, under two in eight; on Windows about 12 in one process, measured before the touch and compact-layout suites came. Nearly all of it `TestRecordWorkflow`, `TestAudioCheck` and `TestUiChecks`, then `TestTouchGestures`: takes are recorded in real time |
+| `test-tony-core` | `tony_core`, svcore, pyin's `YinUtil.cpp` as the YIN reference. `QCoreApplication`, no GUI. | `TestAndroidFiles`, `TestRealtimeYin`, `TestRealtimePitchTracker`, `TestOctaveSlips`, `TestPitchCandidates`, `TestVoiceThreshold`, `TestInputChannel`, `TestInputDevice`, `TestInputLevel`, `TestStatusLine`, `TestUserText`, `TestSettingsKey`, `TestDeviceSwitch`, `TestHotkeys`, `TestRecordingAlignment`, `TestTakeReplacement`, `TestVoiceGate`, `TestLatencyShift`, `TestCoverage`, `TestDecodedPcm`, `TestLogFile`, `TestPinchZoom`, `TestPopupArea`, `TestStreamLatency`, `TestTakeAudio`, `TestTakeEvents`, `TestSingingTakes`, `TestAnalysisSettings`, `TestTakesFile`, `TestVoiceTracks`, `TestTakeTiming`, `TestVerticalZoom`, `TestSongScroll`, `TestLyrics`, `TestLyricsTtml`, `TestLyricsEdit`, `TestLatencyCheck`, `TestLatencyCalibration`, `TestAudioDriverSettings`, `TestPlaybackSettings`, `TestTakeDiff`, `TestLiveDotsFeed`, `TestRunSuite` | seconds |
+| `test-tony-app` | `tony_app` + `tony_core`, a real `MainWindow` on the offscreen platform, the real pYIN plugin, `FakeAudioIO`, and Tony's icons (`tony.qrc`: without them every toolbar button is as wide as its text, and `TestCompactLayout` needs the real sizes). | `TestSingingDocument`, `TestViewCache`, `TestSingingAnalysis`, `TestTransposition` (the svapp fork's `TransposingReader` and `SharedFftw`, with no window), `TestLyricsLayer`, `TestPlotSize`, `TestDisplayRatio` (pitch and notes shown at another pitch than they have), `TestRecordWorkflow`, `TestTouchGestures`, `TestUiChecks`, `TestCompactLayout`, `TestTouchMenuStyle`, `TestAudioCheck` | on Linux about 17 minutes in one process, two and a half in eight (2026-12-23); on Windows about 12 in one process on 2026-09-26, when Linux took 10.5, and not measured since. Nearly all of it `TestRecordWorkflow`, `TestAudioCheck` and `TestUiChecks`, then `TestTouchGestures`: takes are recorded in real time |
 | `test-tony-dev` | as `test-tony-app`, without the icons; built only where the development checks are (any build type but `release`, `TONY_DEV_CHECKS`) | `TestDevChecks` | about 9 minutes in one process, two in eight (Linux): each test records a dev run's takes, or part of them, in real time |
 | `test-pyin` | pYIN's sources and its own tests, from the fork's `test/` ([forks.md](forks.md#pyin)): Boost.Test's header-only variant, no Qt | `TestMeanFilter`, `TestFFT`, `TestYin`, `TestYinUtil`, `TestMonoNote`, `TestMonoPitchHMM`, `TestHarmonicSalience`, `TestLevelGate`, `TestVoiceFollower`, `TestPYinVamp` (the parameters for vocals with harmonies and echoes, end to end on synthetic voices), `TestRegression` (the plugin on its `testdata/bob_02.wav`, its pitch track and notes against `test/regression`) | seconds |
 
@@ -25,7 +25,8 @@ it when a change touches what the development checks drive (see
   its synthetic singing. The app suite took about 277 s unloaded when 900 was set. On
   2026-09-26 it took 628 s on Linux and 743 s on the Windows machine, before the touch
   and compact-layout suites came, which add about half a minute; on CI's Windows 863 s
-  that day, and more than 900 the next. Every workflow test adds real time, so if a
+  that day, and more than 900 the next. On 2026-12-23 it took 1017 s on Linux, with 476
+  tests. Every workflow test adds real time, so if a
   suite comes near its limit, raise it in `meson.build`: `meson test` reports a timeout
   even when every test passes. Running the executable by hand has no timeout.
 - `main()` of the app and dev suites replaces `VAMP_PATH` with the executable's directory,
@@ -116,6 +117,11 @@ slashes: the backslash of a Windows path would start an escape in the C string.
   After such a fatal error the executable does not exit: it spins, or waits for the gdb
   that Qt starts for a backtrace. A run that has written nothing for minutes has
   stopped; kill it.
+- **A crash that damaged the heap can hang the process instead of ending it**, in QtTest's
+  own crash handler, and `run-tests.sh`, which sets no limit of time, with it. A suite that
+  crashed has a result file with no Totals line. Run the test by hand then, with
+  `timeout -s KILL 300 ./test-tony-app -nocrashhandler NAME`: the crash ends the process,
+  and what hangs anyway is killed.
 - **Qt 6.4 takes a finger's press for a double click** whenever the press before it, on
   any device, was with the same button and nothing has moved since: it compares the
   press's time with its own. A touch test that ended on a tap made the next test's first
@@ -131,14 +137,15 @@ slashes: the backslash of a Windows path would start an escape in the C string.
   session `deploy/linux/ci-local.sh` runs the Linux and Android jobs
   ([building.md](building.md#the-ci-jobs-in-a-cloud-session)), and on the Windows machine
   `build.bat test` runs the Windows job's suites, the app suite in one process.
-- **With Ubuntu's Qt 6.4 the live dots trail the cursor by about 200 ms more** than with
-  Qt 6.11: `live_dots_under_the_cursor` measured 333 to 357 ms in a cloud session, alone
-  and unloaded, against its 300 ms, where Qt 6.11 gives 114 to 125 ms in a release build
-  as in `debugoptimized`. On both, the log's once-a-second live-dots line has the tracker
-  and the dots handed over within 10 ms of the frames received; the extra shows between
-  the frames written and the newest dot in the pane's model. The test passes on CI's
-  Linux runner, so in a cloud session it fails in the local Linux job only. Why Qt 6.4
-  adds the time is not known.
+- **With Ubuntu's Qt 6.4 the reference starts 150 to 240 ms into a take**, against 10 to
+  35 ms with Qt 6.11, so the cursor, which runs from when the recording began, is that much
+  further ahead of the live dots. The dots themselves are as prompt. Starting a take waits
+  about three times for the play source to fill its buffers, 3 s of audio at once with its
+  mutex held, and there the pitch track's tone (`ContinuousSynth`) takes 60 ms instead of
+  8: something on that thread leaves the upper halves of the AVX registers in use, and SSE
+  code runs slowly until they are cleared (a `vzeroupper` before it gave Qt 6.11's times).
+  `live_dots_under_the_cursor` therefore takes the start gap off what it measures. A test
+  that times something from the start of a take should do the same.
 - **CI's macOS runs timers and sleeps late**: a 20 ms `QTimer` fired every 60 to 67 ms and
   a 5.8 ms sleep took about 30. A test that needs something to have happened a number of
   times waits for it (`QTRY_*`), and one that checks what was timed checks it against its
@@ -280,6 +287,17 @@ slashes: the backslash of a Windows path would start an escape in the C string.
   `Temp`); macOS's `/var/folders/…/T` it does not, and there each new file opened goes
   into the list. `storeRoundTrip()` keeps a measured figure at a device rate, and
   `latencyLine()` reads the Devices menu's line as the menu shows it.
+- For playback (`TestRecordWorkflow`), in a window made without the sonification, so that
+  only audio is heard: `playFrom()` plays from a frame of the song and waits until it is
+  heard, `waitUntilPlayed()` waits for a frame of the output. A song of
+  `notesHalfASecondApart()` says where in it playback is, and `notesHeard()` how late each
+  note came and at what pitch; `largestJump()` finds a break in a steady tone.
+  `TestMainWindow` has `loopOver()`, `selectOnly()` and `setLooping()`.
+  **`openInSixteenChannels()` makes any machine slow at transposing**, for what only shows
+  on a slow one: buffers that run dry, or a stop before a change is heard. A slower one
+  (CI's) cannot keep up with them at all: playback stalls, a note comes in pieces and is
+  over late. So such a test asks for no time, waits until the note before is over, and
+  adds the pieces up (`stretchesOfSound()`).
 - A **dialog watchdog**: a 50 ms timer closes any modal dialog and records it, and
   `cleanup()` fails the test for one that was not expected. Check Input Level's dialog is
   an exception: its tests open it, drive it and close it; so is Configure Hotkeys'.
@@ -411,6 +429,14 @@ it first, or break the code for a moment (mark the line `MUTATION`, and check
   on every build (`swelling()` in `TestSingingAnalysis`); one that grows quieter does not,
   as pYIN's off-by-one in the power term (below) then makes the further multiples look the
   closer.
+- **What was played transposed is judged by its audio, never by a pitch track.** A
+  transposed test tone is just such a tone, at a period of no whole number of samples:
+  pYIN reads 247.5 Hz as 61.9, and does so of a tone made at that pitch too, if it has
+  nothing above 20 kHz. `loudestHz()` finds the pitch in the take's audio or in what the
+  fake captured. **Its time is judged by a note that begins out of a silence**
+  (`partedNotes()`, `noteStart()`): the shifter blurs the bare step between two tones, as
+  `melody()` has it, by up to 10 ms. Allow one hop, not two, which are a block of the
+  fake's and pass an error of a block.
 - **The reference and a take are analysed differently**
   ([architecture.md](architecture.md#who-owns-what)): at a leap the reference's track
   reaches the new note two or three hops before a take's of the same audio. A test that
