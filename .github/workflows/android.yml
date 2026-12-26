@@ -1,7 +1,11 @@
 name: Android CI
 
 # On pull requests, and on default once they are merged into it. A
-# branch with no pull request is not built
+# branch with no pull request is not built.
+#
+# Never on pull_request_target or workflow_run: the key the APK is signed
+# with is a secret here, and those would hand it to the code of anybody's
+# pull request. pull_request gives one from a fork no secrets
 on:
   push:
     branches: [default]
@@ -86,8 +90,32 @@ jobs:
         key: ${{ steps.deps.outputs.cache-primary-key }}
     - name: build-tony
       run: deploy/android/build-tony.sh
+    # Gradle signs with ~/.android/debug.keystore, and makes one up where
+    # there is none: here a new one at each run, and Android updates an app
+    # only with one signed with the same key. So the key is kept, as a
+    # secret (docs/building.md). Put there last and taken away again, so
+    # that only the packaging has it. A fork's pull request has no secret,
+    # and gets a key made up for it
+    - name: debug-key
+      env:
+        ANDROID_DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+      run: |
+        if [ -z "$ANDROID_DEBUG_KEYSTORE" ]; then
+            echo "::warning::No ANDROID_DEBUG_KEYSTORE secret: this APK is signed with a key of its own, and cannot update an installed Tony"
+            exit 0
+        fi
+        mkdir -p ~/.android
+        (umask 077; printf %s "$ANDROID_DEBUG_KEYSTORE" | base64 -d > ~/.android/debug.keystore) &&
+            keytool -list -keystore ~/.android/debug.keystore \
+                -storepass android -alias androiddebugkey || {
+            echo "::error::ANDROID_DEBUG_KEYSTORE is not the base64 of a keystore with the password android and the key androiddebugkey"
+            exit 1
+        }
     - name: build-apk
       run: deploy/android/build-apk.sh
+    - name: remove-debug-key
+      if: always()
+      run: rm -f ~/.android/debug.keystore
     - name: upload-apk
       uses: actions/upload-artifact@v4
       with:

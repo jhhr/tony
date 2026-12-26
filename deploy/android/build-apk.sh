@@ -21,7 +21,9 @@
 # androiddeployqt then adds Qt's libraries and plugins and the NDK's C++
 # library to build-android/android-build/, a Gradle project, and runs
 # Gradle, which strips the libraries (it knows the NDK's version) and
-# signs the APK with ~/.android/debug.keystore, made on its first run.
+# signs the APK with ~/.android/debug.keystore, made on its first run
+# where there is none; CI puts the one there that it keeps
+# (docs/building.md).
 #
 # The manifest is deploy/android/package/AndroidManifest.xml; the icon is
 # added from icons/.
@@ -271,8 +273,11 @@ for so in "$unpacked/lib/$abi/"*.so; do
 done
 echo "  they are stripped, and load nothing but each other and Android's libraries"
 
-"$build_tools/apksigner" verify "$apk"
-echo "  apksigner: verified"
+# Which key it is, as Android updates an installed Tony only with an APK
+# signed with the same one
+certificates=$("$build_tools/apksigner" verify --print-certs "$apk")
+echo "  apksigner: verified, signed with the key of the certificate"
+echo "$certificates" | sed -n 's/^.*certificate SHA-256 digest: /    SHA-256 /p'
 "$build_tools/zipalign" -c -P 16 4 "$apk"
 echo "  zipalign: aligned for 16 KB pages"
 

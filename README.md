@@ -280,7 +280,7 @@ hidden.
    Actions) builds a test version and keeps it as its Tony-debug-apk
    artifact, which GitHub lets you download once signed in. Unzip it and open
    Tony-debug.apk on the phone, allowing the app you open it with to install
-   unknown apps
+   unknown apps. A newer one installs over it and keeps Tony's settings
  * one toolbar of large buttons replaces the menus and the other toolbars: a
    menu button that holds every menu, Play, Record and Record into Selection,
    the take box, Undo and Redo, Erase, Zoom In and Zoom Out, and a button

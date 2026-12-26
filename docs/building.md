@@ -411,11 +411,18 @@ What `build-apk.sh` does, and why:
   says which commit ran. Hence:
   - CI's checkout fetches the whole history (`fetch-depth: 0`). A cloud session's clone is
     shallow and counts fewer commits. Android refuses an APK with a lower version code than
-    the one installed, so an APK from a session does not install over one from CI without
-    uninstalling first, which loses the app's settings and log.
+    the one installed, unless it is installed with `adb install -r -d`.
   - `repoint-lock.json` ends with a newline, as repoint writes it. CI runs `./repoint
     install`, which writes the file afresh: without the newline its tree counted as changed,
     and every APK it built said `+`.
+- **The key.** Android updates an installed app only with an APK signed with the same key;
+  with another it answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and uninstalling first
+  loses the app's settings, its log and what it keeps in its own storage. Gradle signs
+  with `~/.android/debug.keystore` and makes one up where there is none, which on a fresh
+  machine is always. So CI is given one that is kept, the repository's Actions secret
+  `ANDROID_DEBUG_KEYSTORE` ([below](#the-key-that-ci-signs-with)). A cloud session has
+  not, so its APK does not install over one from CI. The script prints the SHA-256 of the
+  certificate it signed with: the same in two builds' logs, the one updates the other.
 - **It deletes Gradle's last APK first.** Gradle packages a debug APK over its last one,
   and a library that changed leaves the old one's space in the file: 7 MB more each time
   Tony's library changes.
@@ -433,3 +440,29 @@ soon as they are built, so that a later step's failure does not cost them; a cha
 of those scripts builds it again, and the two from nothing take most of an hour there. The
 APK is kept as the run's artifact `Tony-debug-apk`; after a failure, `/opt/android/logs` as
 `android-logs`.
+
+### The key that CI signs with
+
+The repository is public, so the key is not in it: whoever had it could sign an APK that a
+phone takes for an update of Tony, with its data and its access to all files. It is the
+secret `ANDROID_DEBUG_KEYSTORE`, a keystore in base64, which the workflow puts in place for
+the packaging alone and removes again. Without the secret the APK gets a key made up for
+it, with a warning on the run; so does one from a fork's pull request, to which GitHub
+gives no secrets. That holds for the `pull_request` trigger only: **never run the workflow
+on `pull_request_target` or `workflow_run`**, which do give them. Whoever can push to the
+repository can use the key, and read it.
+
+GitHub does not show a secret again, so the keystore has to be kept somewhere else as
+well. Losing it, or replacing it, means uninstalling Tony once more. It was made so, in Git
+Bash, in a folder outside the repository:
+
+```sh
+MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 10950 \
+    -subj "/CN=Tony debug" -keyout key.pem -out cert.pem
+openssl pkcs12 -export -inkey key.pem -in cert.pem -name androiddebugkey \
+    -passout pass:android -out tony-debug.keystore
+base64 -w0 tony-debug.keystore | gh secret set ANDROID_DEBUG_KEYSTORE --repo jhhr/tony
+```
+
+The name `androiddebugkey` and the password `android` are what Gradle expects of a debug
+keystore. The password protects nothing: the file is the secret.
