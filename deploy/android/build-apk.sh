@@ -22,7 +22,8 @@
 # library to build-android/android-build/, a Gradle project, and runs
 # Gradle, which strips the libraries (it knows the NDK's version) and
 # signs the APK with ~/.android/debug.keystore, made on its first run
-# where there is none; CI puts the one there that it keeps
+# where there is none (in $ANDROID_USER_HOME instead, if that is set, or
+# else in $XDG_CONFIG_HOME/.android). CI gives it the one that it keeps
 # (docs/building.md).
 #
 # The manifest is deploy/android/package/AndroidManifest.xml; the icon is

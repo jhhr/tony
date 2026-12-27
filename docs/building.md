@@ -419,7 +419,9 @@ What `build-apk.sh` does, and why:
   with another it answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and uninstalling first
   loses the app's settings, its log and what it keeps in its own storage. Gradle signs
   with `~/.android/debug.keystore` and makes one up where there is none, which on a fresh
-  machine is always. So CI is given one that is kept, the repository's Actions secret
+  machine is always. (`ANDROID_USER_HOME` names another folder for it, and so, less
+  expectedly, does `XDG_CONFIG_HOME`, which GitHub's runners set: the workflow sets the
+  first.) So CI is given one that is kept, the repository's Actions secret
   `ANDROID_DEBUG_KEYSTORE` ([below](#the-key-that-ci-signs-with)). A cloud session has
   not, so its APK does not install over one from CI. The script prints the SHA-256 of the
   certificate it signed with: the same in two builds' logs, the one updates the other.
@@ -449,7 +451,8 @@ run's artifact `Tony-debug-apk`; after a failure, `/opt/android/logs` as `androi
 The repository is public, so the key is not in it: whoever had it could sign an APK that a
 phone takes for an update of Tony, with its data and its access to all files. It is the
 secret `ANDROID_DEBUG_KEYSTORE`, a keystore in base64, which the workflow puts in place for
-the packaging alone and removes again. Without the secret the APK gets a key made up for
+the packaging alone and removes again; it then checks that the APK's certificate is that
+key's, and fails if it is not. Without the secret the APK gets a key made up for
 it, with a warning on the run; so does one from a fork's pull request, to which GitHub
 gives no secrets. That holds for the `pull_request` trigger only: **never run the workflow
 on `pull_request_target` or `workflow_run`**, which do give them. Whoever can push to the
