@@ -30,7 +30,6 @@
 #include "../SongScroll.h"
 #include "../SongScrollBar.h"
 
-#include "version.h"
 
 #include "layer/Layer.h"
 #include "view/Overview.h"
@@ -366,13 +365,6 @@ class TestCompactLayout : public QObject
 private slots:
     void initTestCase() {
         QVERIFY(m_dir.isValid());
-
-        // Otherwise the MainWindow constructor asks, in a dialog
-        QSettings settings;
-        settings.beginGroup("Preferences");
-        settings.setValue(QString("network-permission-%1").arg(TONY_VERSION),
-                          false);
-        settings.endGroup();
 
         connect(&m_watchdog, &QTimer::timeout,
                 this, [this]() { dismissDialog(); });

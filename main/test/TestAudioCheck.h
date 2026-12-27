@@ -35,7 +35,6 @@
 #include "../LatencyCheck.h"
 #include "../PlaybackSettings.h"
 
-#include "version.h"
 
 #include "layer/Layer.h"
 #include "data/fileio/WavFileWriter.h"
@@ -766,13 +765,6 @@ private slots:
         m_font = QApplication::font();
 
         QSettings().clear();
-
-        // Otherwise the MainWindow constructor asks, in a dialog
-        QSettings settings;
-        settings.beginGroup("Preferences");
-        settings.setValue(QString("network-permission-%1").arg(TONY_VERSION),
-                          false);
-        settings.endGroup();
 
         sv::InteractiveFileFinder::getInstance()
             ->setApplicationSessionExtension("ton");

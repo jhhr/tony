@@ -16,7 +16,6 @@
 #include "../version.h"
 
 #include "MainWindow.h"
-#include "NetworkPermissionTester.h"
 #include "Analyser.h"
 #include "CompactLayout.h"
 #include "SharedFftw.h"
@@ -75,7 +74,6 @@
 #endif
 
 #include "framework/Document.h"
-#include "framework/VersionTester.h"
 
 #include <bqaudioio/AudioFactory.h>
 
@@ -689,17 +687,6 @@ MainWindow::MainWindow(AudioMode audioMode,
     settings.setValue("zoom-default", 512);
     settings.endGroup();
     zoomDefault();
-
-    NetworkPermissionTester tester;
-    bool networkPermission = tester.havePermission();
-    if (networkPermission) {
-        m_versionTester = new VersionTester
-            ("sonicvisualiser.org", "latest-tony-version.txt", TONY_VERSION);
-        connect(m_versionTester, SIGNAL(newerVersionAvailable(QString)),
-                this, SLOT(newerVersionAvailable(QString)));
-    } else {
-        m_versionTester = 0;
-    }
 }
 
 MainWindow::~MainWindow()
@@ -11293,10 +11280,6 @@ MainWindow::whatsNew()
     QTextEdit *textEdit = new QTextEdit;
     layout->addWidget(textEdit, row++, 1, 1, 2);
 
-    if (m_newerVersionIs != "") {
-        layout->addWidget(new QLabel(tr("<b>Note:</b> A newer version of %1 is available.<br>(Version %2 is available; you are using version %3)").arg(QApplication::applicationName()).arg(m_newerVersionIs).arg(TONY_VERSION)), row++, 1, 1, 2);
-    }
-    
     QDialogButtonBox *bb = new QDialogButtonBox(QDialogButtonBox::Ok);
     layout->addWidget(bb, row++, 0, 1, 3);
     connect(bb, SIGNAL(accepted()), d, SLOT(accept()));
@@ -11421,24 +11404,6 @@ void
 MainWindow::keyReference()
 {
     m_keyReference->show();
-}
-
-void
-MainWindow::newerVersionAvailable(QString version)
-{
-    m_newerVersionIs = version;
-    
-    //!!! nicer URL would be nicer
-    QSettings settings;
-    settings.beginGroup("NewerVersionWarning");
-    QString tag = QString("version-%1-available-show").arg(version);
-    if (settings.value(tag, true).toBool()) {
-        QString title(tr("Newer version available"));
-        QString text(tr("<h3>Newer version available</h3><p>You are using version %1 of Tony, but version %2 is now available.</p><p>Please see the <a href=\"http://code.soundsoftware.ac.uk/projects/tony/\">Tony website</a> for more information.</p>").arg(TONY_VERSION).arg(version));
-        QMessageBox::information(this, title, text);
-        settings.setValue(tag, false);
-    }
-    settings.endGroup();
 }
 
 void

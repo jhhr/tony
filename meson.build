@@ -1277,6 +1277,7 @@ tony_app_files = [
   'main/CheckInputLevelDialog.cpp',
   'main/CompactLayout.cpp',
   'main/CoverageStrip.cpp',
+  'main/DialogParts.cpp',
   'main/HotkeyReference.cpp',
   'main/HotkeyTable.cpp',
   'main/HotkeysDialog.cpp',
@@ -1289,7 +1290,6 @@ tony_app_files = [
   'main/LyricsSize.cpp',
   'main/Analyser.cpp',
   'main/MainWindow.cpp',
-  'main/NetworkPermissionTester.cpp',
   'main/PaneUtils.cpp',
   'main/PlotSize.cpp',
   'main/SharedFftw.cpp',
@@ -1300,6 +1300,7 @@ tony_app_files = [
   'main/TouchGestures.cpp',
   'main/TouchMenuStyle.cpp',
   'main/VoiceThresholdMenu.cpp',
+  'main/WelcomeDialog.cpp',
 ]
 
 if system == 'android'
@@ -1343,6 +1344,7 @@ tony_app_moc_headers = [
   'main/TouchGestures.h',
   'main/TouchMenuStyle.h',
   'main/VoiceThresholdMenu.h',
+  'main/WelcomeDialog.h',
 ]
 
 if dev_checks
@@ -1760,6 +1762,7 @@ if system != 'android'
     'main/test/TestLyricsLayer.h',
     'main/test/TestPlotSize.h',
     'main/test/TestDisplayRatio.h',
+    'main/test/TestWelcomeDialog.h',
     'main/test/TestUiChecks.h',
     'main/test/TestAudioCheck.h',
     'main/test/TestTouchGestures.h',

@@ -22,6 +22,7 @@
 #include "TestLyricsLayer.h"
 #include "TestPlotSize.h"
 #include "TestDisplayRatio.h"
+#include "TestWelcomeDialog.h"
 #include "TestUiChecks.h"
 #include "TestAudioCheck.h"
 
@@ -118,6 +119,12 @@ int main(int argc, char *argv[])
 
     {
         TestDisplayRatio t;
+        if (runSuite(&t, argc, argv)) ++good;
+        else ++bad;
+    }
+
+    {
+        TestWelcomeDialog t;
         if (runSuite(&t, argc, argv)) ++good;
         else ++bad;
     }

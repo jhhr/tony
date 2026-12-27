@@ -529,6 +529,9 @@ The design is in [port-android.md](port-android.md) and
     the end of the bar easy to hit, and 8vb and 8va, which are smaller? In the toolbar of
     large buttons, is the last one, which shows and hides those controls, on the screen or
     behind that toolbar's »? With Linux's fonts it is behind it at the phone's width.
+17. **The welcome**, the first time a build with it is started: all of it is on screen, or
+    scrolls by a finger (with a large font in Android's settings), clear of the bars; OK
+    and Back both close it, and it does not come again.
 
 A Windows touch screen has not been tried either: Windows makes its own mouse events from
 touches, and its own right click from a press and hold.

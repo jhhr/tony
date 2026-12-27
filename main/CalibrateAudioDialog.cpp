@@ -16,6 +16,7 @@
 
 #include "AudioCheckIndicator.h"
 #include "AudioDriverMenus.h"
+#include "DialogParts.h"
 #include "MainWindow.h"
 #include "PopupArea.h"
 
@@ -31,13 +32,10 @@
 #include <QLocale>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QScreen>
-#include <QScrollArea>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QTextDocument>
 #include <QVBoxLayout>
-#include <QWindow>
 
 #ifdef TONY_DEV_CHECKS
 #include <QCheckBox>
@@ -46,7 +44,6 @@
 
 #ifdef Q_OS_ANDROID
 #include "AndroidScreen.h"
-#include <QScroller>
 #endif
 
 #include <algorithm>
@@ -103,41 +100,6 @@ boldHtml(QString html)
 {
     return "<b>" + html + "</b>";
 }
-
-// A page's text, scrolling where it is longer than the dialog can be
-// tall.  It asks for the text's height at the width it is given, so that
-// the dialog is no taller than its text needs, and for a few lines at
-// the least, so that the dialog can be as short as a phone's window
-class TextArea : public QScrollArea
-{
-public:
-    TextArea(QLabel *text) {
-        setWidget(text);
-        setWidgetResizable(true);
-        setFrameShape(QFrame::NoFrame);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-#ifdef Q_OS_ANDROID
-        // A finger dragged over the text scrolls it, as on a phone; Qt's
-        // own gesture on the viewport wants two
-        QScroller::grabGesture(viewport(), QScroller::LeftMouseButtonGesture);
-#endif
-    }
-
-    bool hasHeightForWidth() const override {
-        return true;
-    }
-
-    int heightForWidth(int width) const override {
-        const int frame = 2 * frameWidth();
-        return widget()->heightForWidth(width - frame) + frame;
-    }
-
-    QSize minimumSizeHint() const override {
-        const QFontMetrics metrics(widget()->font());
-        return QSize(metrics.averageCharWidth() * 20,
-                     metrics.lineSpacing() * 3 + 2 * frameWidth());
-    }
-};
 
 }
 
@@ -199,7 +161,7 @@ CalibrateAudioDialog::CalibrateAudioDialog(MainWindow *window,
     instructionsLayout->setContentsMargins(0, 0, 0, 0);
     instructions->setLayout(instructionsLayout);
     m_instructions = textLabel();
-    m_instructionsArea = new TextArea(m_instructions);
+    m_instructionsArea = new ScrollingText(m_instructions);
     instructionsLayout->addWidget(m_instructionsArea, 1);
 #ifdef TONY_DEV_CHECKS
     m_devChecksBox = new QCheckBox(tr("Run the dev checks after calibrating"));
@@ -231,7 +193,7 @@ CalibrateAudioDialog::CalibrateAudioDialog(MainWindow *window,
 #ifndef Q_OS_ANDROID
     m_resultText->setTextInteractionFlags(Qt::TextSelectableByMouse);
 #endif
-    m_resultArea = new TextArea(m_resultText);
+    m_resultArea = new ScrollingText(m_resultText);
     m_pages->addWidget(m_resultArea);
 
     m_buttons = new QHBoxLayout;
@@ -258,19 +220,14 @@ CalibrateAudioDialog::CalibrateAudioDialog(MainWindow *window,
     m_buttons->addWidget(m_closeButton);
     layout->addLayout(m_buttons);
 
-#ifdef Q_OS_ANDROID
-    // Tall enough for a finger, whatever the font
-    if (QScreen *screen = QGuiApplication::primaryScreen()) {
-        const int height =
-            PopupArea::fingerWidth(screen->physicalDotsPerInchY()) * 3 / 4;
-        for (QPushButton *button : { m_useButton, m_inputButton,
-                                     m_againButton,
-                                     m_startButton, m_smallButton,
-                                     m_cancelButton, m_closeButton,
-                                     m_copyButton, m_saveButton }) {
-            button->setMinimumHeight(height);
-        }
+    for (QPushButton *button : { m_useButton, m_inputButton, m_againButton,
+                                 m_startButton, m_smallButton,
+                                 m_cancelButton, m_closeButton,
+                                 m_copyButton }) {
+        DialogParts::makeTouchable(button);
     }
+#ifdef Q_OS_ANDROID
+    DialogParts::makeTouchable(m_saveButton);
 #endif
 
     // Put in the window's status bar by the window, and shown there while
@@ -858,7 +815,7 @@ CalibrateAudioDialog::fitToWindow()
 {
     ensurePolished();
 
-    const QRect area = windowArea();
+    const QRect area = DialogParts::roomIn(m_window);
     if (!area.isValid()) return;
 
     // The layouts keep the text areas' heights for a width until told
@@ -896,29 +853,6 @@ CalibrateAudioDialog::fitToWindow()
              << " within " << area.x() << "," << area.y() << " "
              << area.width() << "x" << area.height() << endl;
     }
-}
-
-QRect
-CalibrateAudioDialog::windowArea() const
-{
-    QScreen *screen = m_window->screen();
-    if (!screen) screen = QGuiApplication::primaryScreen();
-    if (!screen) return QRect();
-
-    // As TouchMenuStyle keeps menus inside it: on a phone the available
-    // geometry is the whole screen, bars and all, and the window's safe
-    // area margins are the bars
-    QRect window;
-    QMargins safeArea;
-    if (m_window->isVisible()) {
-        window = QRect(m_window->mapToGlobal(QPoint(0, 0)), m_window->size());
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-        if (QWindow *handle = m_window->windowHandle()) {
-            safeArea = handle->safeAreaMargins();
-        }
-#endif
-    }
-    return PopupArea::usable(screen->availableGeometry(), window, safeArea, 0);
 }
 
 int

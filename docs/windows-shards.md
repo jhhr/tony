@@ -89,8 +89,8 @@ application name can keep shards apart.
 - **Before the change**, both suites failed. The suites clear the settings in
   `initTestCase()` and write their own in `init()` and `cleanup()`, and with one settings
   file the processes did it under each other: a setting such as the pre-roll read back as
-  another process had left it, and the network-permission setting, once cleared, brought
-  its dialog up. `test-tony-dev` failed two tests; `test-tony-app` had nine failures in
+  another process had left it, and a setting that kept a dialog of the time from asking,
+  once cleared, brought it up. `test-tony-dev` failed two tests; `test-tony-app` had nine failures in
   one run and twelve in another, nearly all of them that way.
 - **After it**, three runs of `test-tony-dev` with the shared `HOME` were clean, and so
   were those of `test-tony-app`, but for a race in one test (a take stopped before the

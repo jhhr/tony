@@ -41,7 +41,6 @@
 #include "../TakesFile.h"
 #include "../dev/DevChecks.h"
 
-#include "version.h"
 
 #include "base/PlayParameters.h"
 #include "base/RecordDirectory.h"
@@ -457,13 +456,6 @@ private slots:
         QStandardPaths::setTestModeEnabled(true);
 
         QSettings().clear();
-
-        // Otherwise the MainWindow constructor asks, in a dialog
-        QSettings settings;
-        settings.beginGroup("Preferences");
-        settings.setValue(QString("network-permission-%1").arg(TONY_VERSION),
-                          false);
-        settings.endGroup();
 
         sv::InteractiveFileFinder::getInstance()
             ->setApplicationSessionExtension("ton");

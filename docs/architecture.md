@@ -42,7 +42,7 @@ test is built.
 | Library | Rule | Contents |
 | --- | --- | --- |
 | `tony_core` | No GUI, no document, no layers. Unit-tested without a window. | `RealtimePitchTracker`, `LiveDotsFeed`, `OctaveSlips`, `VoiceThreshold`, `VoiceGate`, `InputChannel`, `InputDevice`, `InputLevel`, `DeviceSwitch`, `Hotkeys`, `Coverage`, `TakeAudio`, `RecordingAlignment`, `TakeReplacement`, `TakeEvents`, `SingingTakes`, `TakesFile`, `TakeTiming`, `TakeDiff`, `AnalysisSettings`, `VoiceTracks`, `PitchCandidates`, `SessionXml`, `Lyrics`, `LyricsTtml`, `LyricsEdit`, `LatencyUtils.h`, `LatencyCheck`, `LatencyCalibration`, `AudioDriverSettings`, `PlaybackSettings`, `SettingsKey`, `AudioRoute`, `StreamLatency`, `StatusLine`, `UserText`, `PinchZoom`, `VerticalZoom`, `SongScroll`, `PopupArea`, `AndroidFiles`, `DecodedPcm`, `LogFile`; on Android only, `AndroidMediaReadStream` |
-| `tony_app` | Anything that touches a `Document`, a `Layer` or a window. | `MainWindow`, `Analyser`, `AlternatePitchTrack`, `CoverageStrip`, `LyricsTrack`, `LyricsEditor`, `LyricsSize`, `PlotSize`, `TakeCommands`, `TakeLayers`, `PaneUtils`, `AudioCheckRunner`, `CalibrateAudioDialog`, `AudioCheckIndicator`, `AudioDriverMenus`, `VoiceThresholdMenu`, `InputChannelMenu`, `InputDeviceMenu`, `HotkeyTable`, `HotkeyReference`, `HotkeysDialog`, `InputLevelFeed`, `InputLevelMeter`, `CheckInputLevelDialog`, `TakeRecordingSearch`, `CompactLayout`, `SongScrollBar`, `TouchGestures`, `TouchMenuStyle`, `SharedFftw`; on Android only, `OboeAudioIO`, `AndroidStorage`, `AndroidScreen`; in development builds only, `main/dev/` (`DevChecks`, `TakeObserver`) |
+| `tony_app` | Anything that touches a `Document`, a `Layer` or a window. | `MainWindow`, `Analyser`, `AlternatePitchTrack`, `CoverageStrip`, `LyricsTrack`, `LyricsEditor`, `LyricsSize`, `PlotSize`, `TakeCommands`, `TakeLayers`, `PaneUtils`, `AudioCheckRunner`, `CalibrateAudioDialog`, `WelcomeDialog`, `DialogParts`, `AudioCheckIndicator`, `AudioDriverMenus`, `VoiceThresholdMenu`, `InputChannelMenu`, `InputDeviceMenu`, `HotkeyTable`, `HotkeyReference`, `HotkeysDialog`, `InputLevelFeed`, `InputLevelMeter`, `CheckInputLevelDialog`, `TakeRecordingSearch`, `CompactLayout`, `SongScrollBar`, `TouchGestures`, `TouchMenuStyle`, `SharedFftw`; on Android only, `OboeAudioIO`, `AndroidStorage`, `AndroidScreen`; in development builds only, `main/dev/` (`DevChecks`, `TakeObserver`) |
 
 Android-only files are in the `if system == 'android'` additions to those lists, and
 Android-only code elsewhere is under `#ifdef Q_OS_ANDROID`; neither may change what the
@@ -681,6 +681,16 @@ channel are looked up for the input chosen if it is plugged in; with none chosen
 recorded from, Input Channel cannot say which input the take will open, and its entries
 are shut until one has (`InputChannel::Key::known`). One chosen but not plugged in, or
 not opened, is said in the status bar for 8 s, over the take's time and notes.
+
+**The welcome** (`WelcomeDialog`): what this Tony is, opened by `main()` over the window
+until it has been closed once, by OK or a phone's Back. It asks nothing and is not waited
+for. Tony's own described the original program and asked for leave to look for new versions
+of it on `sonicvisualiser.org` at each start: this fork is no release of theirs, so it does
+not look, and svapp's `VersionTester` is not used. **A dialog that a phone shows** has its
+text in a `ScrollingText` with the buttons outside it, and is sized within
+`DialogParts::roomIn()`: its window is some 400 px high, less the bars, and a label that
+does not fit takes the buttons off the screen with it. The phone's size and bars are known
+only after the start, so what is opened then has to follow them (`fitToWindow()`).
 
 **The status bar** (`StatusLine`): over what the views write there (the visible range,
 playback's position, a take's time, the note sung), first the countdown of a lead-in,

@@ -45,7 +45,6 @@
 #include "../InputLevelMeter.h"
 #include "../CheckInputLevelDialog.h"
 
-#include "version.h"
 
 #include "framework/Document.h"
 #include "view/Pane.h"
@@ -2544,13 +2543,6 @@ private slots:
         QVERIFY(m_dir.isValid());
 
         QSettings().clear();
-
-        // Otherwise the MainWindow constructor asks, in a dialog
-        QSettings settings;
-        settings.beginGroup("Preferences");
-        settings.setValue(QString("network-permission-%1").arg(TONY_VERSION),
-                          false);
-        settings.endGroup();
 
         // As main() does; without it a .ton file is not a session
         sv::InteractiveFileFinder::getInstance()

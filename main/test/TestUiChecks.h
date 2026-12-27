@@ -30,7 +30,6 @@
 #include "../TakeLayers.h"
 #include "../Hotkeys.h"
 
-#include "version.h"
 
 #include "framework/Document.h"
 #include "view/Pane.h"
@@ -577,14 +576,8 @@ private slots:
 
         QSettings().clear();
 
-        // As TestRecordWorkflow: no network question, .ton is a session,
-        // takes go into the temporary directory
-        QSettings settings;
-        settings.beginGroup("Preferences");
-        settings.setValue(QString("network-permission-%1").arg(TONY_VERSION),
-                          false);
-        settings.endGroup();
-
+        // As TestRecordWorkflow: .ton is a session, takes go into the
+        // temporary directory
         sv::InteractiveFileFinder::getInstance()
             ->setApplicationSessionExtension("ton");
 

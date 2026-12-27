@@ -76,7 +76,6 @@ class DevChecks;
 #endif
 
 namespace sv {
-class VersionTester;
 class ActivityLog;
 class LevelPanToolButton;
 class TimeValueLayer;
@@ -470,7 +469,6 @@ protected slots:
 
     virtual void betaReleaseWarning();
     
-    virtual void newerVersionAvailable(QString);
 
     virtual void selectionChangedByUser();
     virtual void regionOutlined(QRect);
@@ -1122,8 +1120,6 @@ protected:
     void configureHotkeys();
     // The keys kept in the settings given to the commands
     void applyHotkeys();
-    sv::VersionTester *m_versionTester;
-    QString            m_newerVersionIs;
 
     sv::sv_frame_t m_selectionAnchor;
 
