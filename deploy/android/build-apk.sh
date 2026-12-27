@@ -39,7 +39,8 @@
 # Gradle fetches the Android Gradle plugin and its dependencies from
 # Google's repository and Maven Central on its first run, and Maven
 # Central has answered 429 Too Many Requests: a Gradle run that fails for
-# want of the network is tried again, three times at most. The log is
+# want of the network is tried again, five times at most, over a quarter
+# of an hour. It keeps what it got, so that each goes further. The log is
 # /opt/android/logs/tony-apk.log. It ends by checking the APK.
 #
 # Usage, from anywhere:
@@ -217,11 +218,12 @@ while true; do
         break
     fi
     this_attempt=$(sed -n "/^=== attempt $attempt\$/,\$p" "$log")
-    if [ "$attempt" -lt 3 ] &&
+    if [ "$attempt" -lt 5 ] &&
            echo "$this_attempt" |
                grep -qE "status code 429|Too Many Requests|Connection reset|timed out"; then
-        echo "  Gradle was turned away for now; trying again in $attempt minute(s)"
-        sleep $((60 * attempt))
+        minutes=$((1 << (attempt - 1)))
+        echo "  Gradle was turned away for now; trying again in $minutes minute(s)"
+        sleep $((60 * minutes))
         attempt=$((attempt + 1))
         continue
     fi

@@ -426,10 +426,11 @@ What `build-apk.sh` does, and why:
 - **It deletes Gradle's last APK first.** Gradle packages a debug APK over its last one,
   and a library that changed leaves the old one's space in the file: 7 MB more each time
   Tony's library changes.
-- **It runs Gradle again**, up to three runs in all, when one fails on 429 Too Many
-  Requests, a reset or a timeout: Gradle's first run fetches the Android Gradle plugin from
-  Google's repository and more from Maven Central, which has answered 429. On a 403 it
-  names the host that was refused.
+- **It runs Gradle again**, up to five runs over a quarter of an hour, when one fails on 429
+  Too Many Requests, a reset or a timeout: Gradle's first run fetches the Android Gradle
+  plugin from Google's repository and more from Maven Central, which has answered 429 for
+  minutes on end, to CI's runners and to a cloud session. Each run goes on from what the
+  last one got. On a 403 it names the host that was refused.
 
 On CI, `android.yml` runs the five scripts on GitHub's `ubuntu-24.04`, after `./repoint
 install` as the other workflows do. It first deletes the runner's own Android SDK and .NET,
@@ -437,9 +438,11 @@ for the disk the Qt build needs, and points the `ANDROID_*` variables at the scr
 and NDK, the runner's being other versions. Qt for Android and the C libraries are cached,
 each under a key made from the script that builds it and `setup-toolchain.sh`, and saved as
 soon as they are built, so that a later step's failure does not cost them; a change to one
-of those scripts builds it again, and the two from nothing take most of an hour there. The
-APK is kept as the run's artifact `Tony-debug-apk`; after a failure, `/opt/android/logs` as
-`android-logs`.
+of those scripts builds it again, and the two from nothing take most of an hour there. What
+Gradle fetches is cached too, by Qt's version, which decides what that is: with all of it,
+Gradle asks the network for nothing. A run that Maven Central turned away keeps what it
+got, under a key of its own (`-part-`), for the next to go on from. The APK is kept as the
+run's artifact `Tony-debug-apk`; after a failure, `/opt/android/logs` as `android-logs`.
 
 ### The key that CI signs with
 

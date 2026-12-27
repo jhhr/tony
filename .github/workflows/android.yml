@@ -90,6 +90,20 @@ jobs:
         key: ${{ steps.deps.outputs.cache-primary-key }}
     - name: build-tony
       run: deploy/android/build-tony.sh
+    # What Gradle fetches for the packaging: with it, it asks the network
+    # for nothing. Maven Central turns CI's runners away at times (429),
+    # for longer than build-apk.sh tries, so what a run got that failed is
+    # kept as well, for the next to go on from. Which files it needs goes
+    # by Qt's version
+    - name: restore-gradle
+      id: gradle
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper
+        key: android-gradle-${{ hashFiles('deploy/android/build-qt.sh') }}
+        restore-keys: android-gradle-${{ hashFiles('deploy/android/build-qt.sh') }}-part-
     # Gradle signs with ~/.android/debug.keystore, and makes one up where
     # there is none: here a new one at each run, and Android updates an app
     # only with one signed with the same key. So the key is kept, as a
@@ -112,10 +126,27 @@ jobs:
             exit 1
         }
     - name: build-apk
+      id: apk
       run: deploy/android/build-apk.sh
     - name: remove-debug-key
       if: always()
       run: rm -f ~/.android/debug.keystore
+    - name: save-gradle
+      if: steps.gradle.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper
+        key: ${{ steps.gradle.outputs.cache-primary-key }}
+    - name: save-gradle-part
+      if: failure() && steps.apk.outcome == 'failure' && steps.gradle.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper
+        key: ${{ steps.gradle.outputs.cache-primary-key }}-part-${{ github.run_id }}-${{ github.run_attempt }}
     - name: upload-apk
       uses: actions/upload-artifact@v4
       with:
