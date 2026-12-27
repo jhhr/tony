@@ -349,10 +349,9 @@ widget is made), with the arithmetic in `PopupArea`:
 - The other dialogs are Qt's, as on the desktop. In a window the size of the user's phone
   (923 x 411 dp less its safe area: 817 x 387) with the compact layout, at fonts of 12, 15
   and 17 px, these fit: message boxes, the take name, Open Location, Edit Display Extents,
-  the lyrics' word and shift dialogs. What's New does not (its minimum of 520 x 450 grows
-  with the font, to about 624 x 540), nor About at 17 px (537 x 393), and the Key and
-  Mouse Reference has no parent, so Qt places it. No cause common to them was found. Tony
-  has no Preferences dialog.
+  the lyrics' word and shift dialogs. About, What's New and the welcome are a
+  `TextDialog`, which is made to fit. The Key and Mouse Reference has no parent, so Qt
+  places it. Tony has no Preferences dialog.
 
 ### Headphones
 

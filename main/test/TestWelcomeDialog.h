@@ -16,9 +16,11 @@
 #define TEST_WELCOME_DIALOG_H
 
 // Tier 3: what Tony says the first time it is started (WelcomeDialog),
-// over a window of a phone's size and a desktop's. No MainWindow: that
-// main() opens it is not tested. A phone's bars and its Back key cannot
-// be had here; Escape closes a dialog the way Back does.
+// and the dialog it is (TextDialog), over a window of a phone's size and a
+// desktop's. No MainWindow: that main() opens the welcome is not tested,
+// and Help > About and What's New are TestUiChecks'. A phone's bars and
+// its Back key cannot be had here; Escape closes a dialog the way Back
+// does.
 
 #include "../WelcomeDialog.h"
 
@@ -59,7 +61,7 @@ class TestWelcomeDialog : public QObject
     }
 
     // The dialog is inside the window, and all of its button in the dialog
-    static QString notWithin(const QWidget *window, WelcomeDialog *dialog) {
+    static QString notWithin(const QWidget *window, QDialog *dialog) {
         const QRect outer = onScreen(window), all = onScreen(dialog);
         const QRect ok = onScreen(dialog->findChild<QPushButton *>());
         if (!outer.contains(all)) {
@@ -170,6 +172,21 @@ private slots:
                             describe(seen)));
         QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
         QCOMPARE(notWithin(m_window.get(), dialog), QString());
+    }
+
+    // A text of many pages, as What's New is, is no reason to fill a
+    // desktop's screen
+    void a_long_text_is_scrolled() {
+        openWindow(QSize(1200, 1000));
+        auto dialog = new TextDialog
+            (m_window.get(), "Long", QString("<p>One line.</p>").repeated(200));
+        dialog->open();
+        QVERIFY(QTest::qWaitForWindowExposed(dialog));
+        QCOMPARE(notWithin(m_window.get(), dialog), QString());
+        QVERIFY2(dialog->height() < 700,
+                 qPrintable(describe(onScreen(dialog))));
+        QVERIFY(dialog->findChild<QScrollArea *>()->verticalScrollBar()
+                ->maximum() > 1000);
     }
 
     // No taller than its text on a desktop, where all of it is on show

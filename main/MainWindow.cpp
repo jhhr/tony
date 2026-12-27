@@ -35,9 +35,11 @@
 #include "TakeLayers.h"
 #include "SessionXml.h"
 #include "TakesFile.h"
+#include "TextDialog.h"
 #include "TouchGestures.h"
 #include "VoiceThreshold.h"
 #include "VoiceThresholdMenu.h"
+#include "WelcomeDialog.h"
 #include "InputChannelMenu.h"
 #include "InputDeviceMenu.h"
 #include "InputDevice.h"
@@ -151,8 +153,6 @@
 #include <QScrollArea>
 #include <QPainter>
 #include <QWidgetAction>
-#include <QTextEdit>
-#include <QDialogButtonBox>
 #include <QActionGroup>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -11259,31 +11259,6 @@ MainWindow::whatsNew()
     QByteArray content = changelog.readAll();
     QString text = QString::fromUtf8(content);
 
-    QDialog *d = new QDialog(this);
-    d->setWindowTitle(tr("What's New"));
-        
-    QGridLayout *layout = new QGridLayout;
-    d->setLayout(layout);
-
-    int row = 0;
-    
-    QLabel *iconLabel = new QLabel;
-    iconLabel->setPixmap(QApplication::windowIcon().pixmap(64, 64));
-    layout->addWidget(iconLabel, row, 0);
-    
-    layout->addWidget
-        (new QLabel(tr("<h3>What's New in %1</h3>")
-                    .arg(QApplication::applicationName())),
-         row++, 1);
-    layout->setColumnStretch(2, 10);
-
-    QTextEdit *textEdit = new QTextEdit;
-    layout->addWidget(textEdit, row++, 1, 1, 2);
-
-    QDialogButtonBox *bb = new QDialogButtonBox(QDialogButtonBox::Ok);
-    layout->addWidget(bb, row++, 0, 1, 3);
-    connect(bb, SIGNAL(accepted()), d, SLOT(accept()));
-    
     // Remove spurious linefeeds from DOS line endings
     text.replace('\r', "");
 
@@ -11303,15 +11278,13 @@ MainWindow::whatsNew()
     // Text leading up to that line-ending ":" becomes bold heading
     text.replace(QRegularExpression("\n(\\w[^:\n]+:)"), "\n<p><b>\\1</b></p>");
     
-    textEdit->setHtml(text);
-    textEdit->setReadOnly(true);
+    // The file is the original's, which this fork has not added to
+    text = tr("<h3>What's New</h3>"
+              "<p>This Tony is a fork, developed separately, and has had no "
+              "release of its own yet. These are the changes in the releases "
+              "of the original Tony, which it is built on.</p>") + text;
 
-    d->setMinimumSize(m_viewManager->scalePixelSize(520),
-                      m_viewManager->scalePixelSize(450));
-    
-    d->exec();
-
-    delete d;
+    (new TextDialog(this, tr("What's New"), text))->open();
 }
 
 QString
@@ -11346,8 +11319,9 @@ MainWindow::about()
 {
     QString aboutText;
 
-    aboutText += tr("<h3>About Tony</h3>");
-    aboutText += tr("<p>Tony is a program for interactive note and pitch analysis and annotation.</p>");
+    aboutText += tr("<h3>About Tony for singing practice</h3>");
+    aboutText += WelcomeDialog::purpose();
+    aboutText += WelcomeDialog::origin();
     aboutText += QString("<p><small>%1</small></p>").arg(getReleaseText());
     aboutText += tr("<p>Using Qt framework version %1.</p>")
         .arg(QT_VERSION_STR);
@@ -11361,43 +11335,10 @@ MainWindow::about()
         "License, or (at your option) any later version.<br>See the file "
         "COPYING included with this distribution for more information.</p>";
     
-    // use our own dialog so we can influence the size
-
-    QDialog *d = new QDialog(this);
-
-    d->setWindowTitle(tr("About %1").arg(QApplication::applicationName()));
-        
-    QGridLayout *layout = new QGridLayout;
-    d->setLayout(layout);
-
-    int row = 0;
-    
-    QLabel *iconLabel = new QLabel;
-    iconLabel->setPixmap(QApplication::windowIcon().pixmap(64, 64));
-    layout->addWidget(iconLabel, row, 0, Qt::AlignTop);
-
-    QLabel *mainText = new QLabel();
-    layout->addWidget(mainText, row, 1, 1, 2);
-
-    layout->setRowStretch(row, 10);
-    layout->setColumnStretch(1, 10);
-
-    ++row;
-
-    QDialogButtonBox *bb = new QDialogButtonBox(QDialogButtonBox::Ok);
-    layout->addWidget(bb, row++, 0, 1, 3);
-    connect(bb, SIGNAL(accepted()), d, SLOT(accept()));
-
-    mainText->setWordWrap(true);
-    mainText->setOpenExternalLinks(true);
-    mainText->setText(aboutText);
-
-    d->setMinimumSize(m_viewManager->scalePixelSize(420),
-                      m_viewManager->scalePixelSize(200));
-    
-    d->exec();
-
-    delete d;
+    (new TextDialog(this,
+                    tr("About %1").arg(QApplication::applicationName()),
+                    aboutText,
+                    QApplication::windowIcon().pixmap(64, 64)))->open();
 }
 
 void

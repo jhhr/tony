@@ -29,6 +29,7 @@
 #include "../AlternatePitchTrack.h"
 #include "../TakeLayers.h"
 #include "../Hotkeys.h"
+#include "../TextDialog.h"
 
 
 #include "framework/Document.h"
@@ -65,7 +66,12 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPaintEvent>
+#include <QPointer>
+#include <QPushButton>
+#include <QScopeGuard>
 #include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -1965,6 +1971,69 @@ private slots:
         stopTake();
         if (QTest::currentTestFailed()) return;
         QVERIFY(countAbove(grabPane(), 0, image.width(), isFaded) > 0);
+    }
+
+    // Help > About and What's New in a phone's window, at the largest font
+    // they were seen not to fit at: OK is on the screen, and the end of
+    // the text can be scrolled to. And they are of this Tony, not of the
+    // one it is a fork of
+    void about_and_whats_new_fit_a_phone() {
+        // Dialogs are wanted here, which the watchdog would close
+        m_watchdog.stop();
+        const QFont usual = QApplication::font();
+        auto restore = qScopeGuard([this, usual]() {
+            QApplication::setFont(usual);
+            m_watchdog.start(50);
+        });
+        QFont large(usual);
+        large.setPixelSize(17);
+        QApplication::setFont(large);
+
+        makeWindow(FakeAudioIO::Config());
+        if (QTest::currentTestFailed()) return;
+        m_window->setCompactLayout(true);
+        m_window->resize(817, 387);
+        QCoreApplication::processEvents();
+        QCOMPARE(m_window->size(), QSize(817, 387));
+
+        auto onScreen = [](const QWidget *widget) {
+            return QRect(widget->mapToGlobal(QPoint(0, 0)), widget->size());
+        };
+        for (bool about : { true, false }) {
+            if (about) m_window->doAbout();
+            else m_window->doWhatsNew();
+            QPointer<TextDialog> dialog = m_window->findChild<TextDialog *>();
+            QVERIFY(dialog);
+            QVERIFY(QTest::qWaitForWindowExposed(dialog.data()));
+
+            auto button = dialog->findChild<QPushButton *>();
+            auto area = dialog->findChild<QScrollArea *>();
+            auto text = dialog->findChild<QLabel *>("text");
+            QVERIFY(button && area && text);
+            QVERIFY(onScreen(m_window).contains(onScreen(dialog)));
+            QVERIFY(onScreen(dialog).contains(onScreen(button)));
+            saveShot(about ? "about" : "whats-new",
+                     dialog->grab().toImage());
+            area->verticalScrollBar()->setValue
+                (area->verticalScrollBar()->maximum());
+            QVERIFY(onScreen(area->viewport()).bottom() >=
+                    onScreen(text).bottom());
+
+            const QString said = text->text();
+            QVERIFY(said.contains("fork"));
+            if (about) {
+                QVERIFY(said.contains("singing practice"));
+                QVERIFY(said.contains("Chris Cannam"));
+                QVERIFY(said.contains("Matthias Mauch"));
+                QVERIFY(said.contains("GNU General Public License"));
+            } else {
+                QVERIFY(said.contains("original Tony"));
+                QVERIFY(said.contains("Changes in Tony 2.1.1"));
+            }
+
+            QTest::mouseClick(button, Qt::LeftButton);
+            QTRY_VERIFY(!dialog);
+        }
     }
 
     // The music transposed: the pitch track, the notes and the spectrogram

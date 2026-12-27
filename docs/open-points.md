@@ -45,12 +45,11 @@ library forks are in [forks.md](forks.md). Remove an item when it is dealt with.
   (2026-09-26, [audio-drivers.md](audio-drivers.md), §7). Not DirectSound, nor the driver
   menus themselves (section 2). Of section 3, only the looks, from cloud screenshots (2026-09-25). None of the lyrics
   items. On the phone, what section 6 lists as tried: Bluetooth only, of the routes.
-- **Dialogs that do not fit a phone**: in a window of the user's phone's size (817 x 387
-  dp inside its safe area) with the compact layout, What's New does not fit (its minimum
-  of 520 x 450 grows with the font, to about 624 x 540), nor About at a 17 px font (537 x
-  393), and the Key and Mouse Reference has no parent, so Qt places it. The rest of
-  Tony's dialogs fit ([mobile-port.md](mobile-port.md#dialogs)). No cause common to them
-  was found; which to fix, and how, is for the user.
+- **The Key and Mouse Reference on a phone** has no parent, so Qt places it. The rest of
+  Tony's dialogs fit ([mobile-port.md](mobile-port.md#dialogs)). Whether to do anything
+  about it is for the user.
+- **What's New lists the original Tony's releases** (`CHANGELOG`), and says so: this fork
+  has kept no list of its own, nor had a release.
 - **The dev checks' "not judged" reads Pass.** Items 4 and 12 pass when no look at the
   output lay in a silent gap, with a message that says so, and the report's Totals then
   overstate. Should it count otherwise, as Measured say?

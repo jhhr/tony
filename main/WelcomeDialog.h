@@ -15,11 +15,7 @@
 #ifndef TONY_WELCOME_DIALOG_H
 #define TONY_WELCOME_DIALOG_H
 
-#include <QDialog>
-
-class QLabel;
-class QPushButton;
-class ScrollingText;
+#include "TextDialog.h"
 
 /**
  * What this Tony is, said once: the first time it is started, until it
@@ -29,7 +25,7 @@ class ScrollingText;
  * of and asked for leave to look for new versions of that on its makers'
  * server.
  */
-class WelcomeDialog : public QDialog
+class WelcomeDialog : public TextDialog
 {
     Q_OBJECT
 
@@ -38,27 +34,14 @@ public:
 
     /**
      * Open it over window, unless it has been seen and closed before.
-     * It does not wait for the user, and deletes itself when closed.
      * Returns it, or null if it is not wanted.
      */
     static WelcomeDialog *openIfNew(QWidget *window);
 
-protected:
-    bool eventFilter(QObject *object, QEvent *event) override;
-    void showEvent(QShowEvent *event) override;
-
-private slots:
-    /// As large as its text needs, or as its window has room for, and
-    /// there. A phone tells of its size and its bars after the start
-    void fitToWindow();
-
-private:
-    static QString html();
-
-    QWidget *m_window;
-    QLabel *m_text;
-    ScrollingText *m_textArea;
-    QPushButton *m_okButton;
+    /// What this Tony is, and what it is a fork of, each in a paragraph:
+    /// for Help > About as well
+    static QString purpose();
+    static QString origin();
 };
 
 #endif
