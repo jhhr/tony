@@ -352,6 +352,8 @@ widget is made), with the arithmetic in `PopupArea`:
   the lyrics' word and shift dialogs. About, What's New and the welcome are a
   `TextDialog`, which is made to fit. The Key and Mouse Reference has no parent, so Qt
   places it. Tony has no Preferences dialog.
+- Every `QDialog` has a line around it, drawn by `TouchMenuStyle`: Android frames no
+  window, and without it a dialog runs into the window behind it, of the same grey.
 
 ### Headphones
 

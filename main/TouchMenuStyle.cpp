@@ -18,8 +18,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QDialog>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QScreen>
 #include <QWheelEvent>
 #include <QWindow>
@@ -139,7 +141,8 @@ void
 TouchMenuStyle::polish(QWidget *widget)
 {
     QProxyStyle::polish(widget);
-    if (qobject_cast<QMenu *>(widget) || isComboList(widget)) {
+    if (qobject_cast<QMenu *>(widget) || qobject_cast<QDialog *>(widget) ||
+        isComboList(widget)) {
         widget->installEventFilter(this);
     }
 }
@@ -147,7 +150,8 @@ TouchMenuStyle::polish(QWidget *widget)
 void
 TouchMenuStyle::unpolish(QWidget *widget)
 {
-    if (qobject_cast<QMenu *>(widget) || isComboList(widget)) {
+    if (qobject_cast<QMenu *>(widget) || qobject_cast<QDialog *>(widget) ||
+        isComboList(widget)) {
         widget->removeEventFilter(this);
     }
     QProxyStyle::unpolish(widget);
@@ -165,9 +169,30 @@ TouchMenuStyle::rowHeight(QMenu *menu)
     return std::max(8, menu->fontMetrics().height());
 }
 
+void
+TouchMenuStyle::paintFrame(QDialog *dialog)
+{
+    // Inside the layout's margins, which are several times as wide
+    const int width = 2;
+    QPainter paint(dialog);
+    QPen pen(dialog->palette().color(QPalette::Window).darker(220), width);
+    pen.setJoinStyle(Qt::MiterJoin);
+    paint.setPen(pen);
+    paint.drawRect(QRectF(dialog->rect()).adjusted
+                   (width / 2.0, width / 2.0, -width / 2.0, -width / 2.0));
+}
+
 bool
 TouchMenuStyle::eventFilter(QObject *object, QEvent *event)
 {
+    // Its background is there by now, and what it paints itself and its
+    // widgets come on top
+    if (event->type() == QEvent::Paint) {
+        QDialog *dialog = qobject_cast<QDialog *>(object);
+        if (dialog && dialog->isWindow()) paintFrame(dialog);
+        return false;
+    }
+
     // A combo box's list is placed by QComboBox::showPopup() inside the
     // available geometry and then shown: moved into the usable area
     // before it is, as its list scrolls whatever its height

@@ -18,7 +18,8 @@
 // (TouchMenuStyle): on the screen in one column, scrolled by a finger
 // dragged over them, every item reachable, and a tap still a choice;
 // menus and combo box lists clear of the system bars and of the top and
-// bottom of the screen. The menus are real popups on the offscreen
+// bottom of the screen; and dialogs with a frame, which a phone does not
+// give them. The menus are real popups on the offscreen
 // platform's screen; the mouse events are what Qt makes of a finger on
 // Android.
 
@@ -29,7 +30,9 @@
 #include <QAbstractItemView>
 #include <QAction>
 #include <QComboBox>
+#include <QDialog>
 #include <QGuiApplication>
+#include <QImage>
 #include <QMenu>
 #include <QScreen>
 #include <QSignalSpy>
@@ -307,6 +310,39 @@ private slots:
                  qPrintable(describe(onScreen(list), usable)));
 
         combo.hidePopup();
+    }
+
+    // A line all the way round a dialog, dark against its background and
+    // nothing inside it; one that is part of another widget has none, nor
+    // has one with the desktop's style
+    void a_dialog_has_a_frame() {
+        auto framed = [this](bool touch, bool window) {
+            QWidget outer;
+            QDialog *dialog = new QDialog(&outer);
+            if (!window) dialog->setWindowFlags(Qt::Widget);
+            if (touch) dialog->setStyle(m_style.get());
+            dialog->resize(200, 100);
+            const QImage image = dialog->grab().toImage();
+            const int inside = qGray(image.pixel(100, 50));
+            int dark = 0, around = 0;
+            for (int y = 0; y < image.height(); ++y) {
+                for (int x = 0; x < image.width(); ++x) {
+                    const bool edge = (x < 2 || y < 2 ||
+                                       x >= image.width() - 2 ||
+                                       y >= image.height() - 2);
+                    around += edge;
+                    if (inside - qGray(image.pixel(x, y)) > 80) {
+                        dark += (edge ? 1 : 100000);
+                    }
+                }
+            }
+            return QPair<int, int>(dark, around);
+        };
+        const auto touch = framed(true, true);
+        QVERIFY(touch.second > 0);
+        QCOMPARE(touch.first, touch.second);
+        QCOMPARE(framed(true, false).first, 0);
+        QCOMPARE(framed(false, true).first, 0);
     }
 
     void without_margins_menus_are_placed_as_before() {

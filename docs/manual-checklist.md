@@ -502,7 +502,8 @@ The design is in [port-android.md](port-android.md) and
    tap, and Make Small collapses it again. Used in the dev runs, but not reported on.
 10. **The other dialogs**: the take name, message boxes, Edit Display Extents and the
     lyrics' dialogs should fit, and so should About and What's New, whose texts scroll by
-    a finger. The Key and Mouse Reference is placed by Qt: does it matter on a phone?
+    a finger. Each has a thin dark line around it. The Key and Mouse Reference, which has
+    none, is placed by Qt: does it matter on a phone?
 11. **By finger**: the take box in the toolbar, the long-press menu (it waits for a tap),
     a selection dragged in the ruler strip, and the song scroll bar's thumb when it is at
     its narrowest (16 dp: a press just beside it centres the panes there instead of

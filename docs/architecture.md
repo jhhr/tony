@@ -156,7 +156,8 @@ For a phone, all of which the desktop builds too:
   `LyricsTrack::setTextScale()`.
 - **`TouchMenuStyle`** is the application's style on Android only, set by `main()` before
   any widget is made, with the main window for its safe area margins. `PopupArea` is its
-  arithmetic, which `CalibrateAudioDialog` places itself by too.
+  arithmetic, which `DialogParts` places dialogs by too. It also draws a line around every
+  dialog, which Android gives no frame, and which is of the colour of what is behind it.
 
 Android only:
 
