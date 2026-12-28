@@ -38,7 +38,9 @@ class TimeValueLayer;
  *
  * The copy is a model of its own, rebuilt whenever the reference pitch
  * model changes.  It is never edited, never played, and has no source
- * model, so no Analyser claims its layer.
+ * model, so no Analyser claims its layer.  Like the reference, it is in
+ * the song's key, and is only shown in that of the music as it is
+ * transposed for the take (setDisplayRatio()).
  *
  * The layer and its model belong to the document and are saved in the
  * session with it.  The number of octaves is kept in the layer's object
@@ -100,6 +102,12 @@ public:
     void setFollowed(bool followed);
     bool isFollowed() const { return m_followed; }
 
+    /**
+     * Show the track as so many times the pitch it has, as Analyser
+     * shows the reference.
+     */
+    void setDisplayRatio(double ratio);
+
     sv::TimeValueLayer *getLayer() const { return m_layer; }
 
     /**
@@ -124,6 +132,7 @@ private:
     sv::ModelId m_source;
     int m_octaves;
     bool m_followed;
+    double m_displayRatio;
     QTimer m_rebuildTimer;
 
     void takeLayer(sv::Document *, sv::Pane *, sv::TimeValueLayer *);

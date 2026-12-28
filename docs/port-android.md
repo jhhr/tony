@@ -313,8 +313,9 @@ compiles; its plain parts are in `tony_core`, tested on the desktop.
   `build-tony.sh` and `build-apk.sh`, in that order
   ([building.md](building.md#building-for-android)).
 - Package `io.github.jhhr.tony`, Android 9 (API 28) or later, target API 36, arm64-v8a
-  only, debug-signed, installed by hand. `debugoptimized`, as the desktop builds: asserts
-  on, and the dev checks compiled in.
+  only, debug-signed (CI's builds with one key, so that each updates the last:
+  [building.md](building.md#the-key-that-ci-signs-with)), installed by hand.
+  `debugoptimized`, as the desktop builds: asserts on, and the dev checks compiled in.
 - **Landscape**, either way up (`sensorLandscape`).
 - The version name is Tony's version and the commit it was built from, with a `+` if the
   working tree had changes; the version code is the number of commits. The log's first

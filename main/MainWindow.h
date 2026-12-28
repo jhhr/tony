@@ -76,7 +76,6 @@ class DevChecks;
 #endif
 
 namespace sv {
-class VersionTester;
 class ActivityLog;
 class LevelPanToolButton;
 class TimeValueLayer;
@@ -334,6 +333,16 @@ protected slots:
     virtual void alternatePitchUp();
     virtual void alternatePitchDown();
     virtual void syncAlternatePitchTrack();
+
+    // Takes > Transpose, and the same in the toolbar
+    virtual void transposeUp();
+    virtual void transposeDown();
+    virtual void transposeUpOctave();
+    virtual void transposeDownOctave();
+    virtual void transposeToOriginal();
+
+    // Undo or redo has come back to where the session was last saved
+    void backWhereSaved();
     void syncSongScrollBar();
 
     virtual void importLyrics();
@@ -460,7 +469,6 @@ protected slots:
 
     virtual void betaReleaseWarning();
     
-    virtual void newerVersionAvailable(QString);
 
     virtual void selectionChangedByUser();
     virtual void regionOutlined(QRect);
@@ -556,6 +564,25 @@ protected:
     bool           m_referencePitchHiddenForTake;
     void stepAlternatePitch(bool up);
     void updateAlternatePitchForTake();
+
+    // The transposition of the active take: how many semitones higher the
+    // reference and the background music are played than they are, and what
+    // the pane shows of the reference is shown.  SingingTakes holds it.  Changed by
+    // transposeTo() alone, which the actions call; wherever another take
+    // becomes the active one, or the takes are restored or cleared,
+    // syncTransposition() brings the playback and the pane along.
+    QMenu         *m_transposeMenu;
+    QAction       *m_transposeUpAction;
+    QAction       *m_transposeDownAction;
+    QAction       *m_transposeUpOctaveAction;
+    QAction       *m_transposeDownOctaveAction;
+    QAction       *m_transposeToOriginalAction;
+    QLabel        *m_transpositionLabel;
+    bool           m_transposedSinceSaved; // which no undo takes back
+    void setupTransposeMenu(QMenu *takesMenu);
+    void transposeTo(int semitones);
+    void syncTransposition();
+    void updateTransposeActions();
 
     // The take's own pitch and notes are put out of sight while it is
     // being recorded into, as the reference is for the alternate above:
@@ -1093,8 +1120,6 @@ protected:
     void configureHotkeys();
     // The keys kept in the settings given to the commands
     void applyHotkeys();
-    sv::VersionTester *m_versionTester;
-    QString            m_newerVersionIs;
 
     sv::sv_frame_t m_selectionAnchor;
 

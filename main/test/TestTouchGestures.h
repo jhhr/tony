@@ -35,7 +35,6 @@
 #include "../TouchGestures.h"
 #include "../VerticalZoom.h"
 
-#include "version.h"
 
 #include "view/Pane.h"
 #include "view/PaneStack.h"
@@ -311,13 +310,6 @@ class TestTouchGestures : public QObject
 private slots:
     void initTestCase() {
         QVERIFY(m_dir.isValid());
-
-        // Otherwise the MainWindow constructor asks, in a dialog
-        QSettings settings;
-        settings.beginGroup("Preferences");
-        settings.setValue(QString("network-permission-%1").arg(TONY_VERSION),
-                          false);
-        settings.endGroup();
 
         // As main() does; without it a .ton file is not a session
         sv::InteractiveFileFinder::getInstance()

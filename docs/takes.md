@@ -33,15 +33,16 @@ of the SV libraries this leans on are in [architecture.md](architecture.md).
 | The channels of a take's file | Those of its first recording, or one with one input chosen (Devices > Input Channel): then the take is made of that input alone. A recording into a stereo take with one input chosen goes into both of its channels, as a mono recording does ([recording.md](recording.md#input-channels)). A take plays centred, whatever its channels. |
 | Sessions from before takes | No migration: they open without their singing track, silently. |
 | Editing | One operation, Erase Singing in Selection, covers remove, trim and split. No hand-editing of singing pitch or notes exists, so replacing a range loses nothing the user made. |
-| Undo | Recordings, erases and Replace Take Audio from Recording are undoable to any depth. Take operations (new, duplicate, delete, switch, Load Singing Track) are not, and **clear the undo history** without a prompt; Rename does not. |
+| Undo | Recordings, erases and Replace Take Audio from Recording are undoable to any depth. Take operations (new, duplicate, delete, switch, Load Singing Track) are not, and **clear the undo history** without a prompt; Rename does not. A change of the transposition is not undoable either, and leaves the history alone. |
+| Transposing the music | A number of semitones kept with the take, which playback goes by: no audio file is written or changed ([below](#the-takes-transposition)). It can be changed at any time but during a recording, in a take with singing in it too, and nothing is asked (the user's choice). Rejected: a lock or a warning on such a take. |
 
 ## The pieces
 
 `tony_core` (no window, unit-tested): `Coverage`, `TakeAudio` (`splice()` / `erase()`,
 streaming, ~5 ms edge fades, refuse to overwrite a file, refuse mismatched sample rates;
 `resample()`, `extract()`), `TakeEvents` (what an erase does to pitch and note events),
-`SingingTakes` (the list: name, audio path, coverage, active index; and the bookkeeping of
-files), `TakesFile` (the `<takes>` element and the folder), `TakeTiming`,
+`SingingTakes` (the list: name, audio path, coverage, transposition, active index; and the
+bookkeeping of files), `TakesFile` (the `<takes>` element and the folder), `TakeTiming`,
 `RecordingAlignment` (where a take's audio is in a longer recording).
 
 App side: `TakeLayers` (layers by name, `raise()`), `CoverageStrip`, `TakeCommands`
@@ -251,6 +252,35 @@ The strip takes no mouse input of its own. The Edit tool acts on the take's note
 time under the pointer, at any height in the pane, and that includes the band: decided so,
 rather than keeping the tools off the notes there (`strip_ignores_the_mouse`).
 
+## The take's transposition
+
+How many semitones higher or lower than they are the reference and the background music
+are played for the take, and the reference's pitch track, notes and spectrogram are shown.
+One take can be in the song's key and the next in the singer's, and a switch brings each
+one's music along. How it is played is in
+[architecture.md](architecture.md#transposed-playback), and how it is shown
+[there as well](architecture.md#smaller-features). The octaves of the
+alternate pitch track come on top of it, and are the song's, the same for every take.
+
+- **`SingingTakes` holds it**, and keeps it within two octaves either way: further down,
+  single notes could be heard more than 20 ms out of their time
+  ([recording.md](recording.md#latency)).
+- **`MainWindow::transposeTo()` is the only way the user changes it.** It refuses during a
+  recording and while an audio check runs.
+- **Wherever another take becomes the active one, or the takes are restored or cleared,
+  call `syncTransposition()`**: it brings the playback, what the pane shows of the music and the
+  controls to what the active take says. A take that is made (New Empty Take, Duplicate,
+  Load Singing Track, a first recording) needs no call, as it has the transposition of the
+  take that was active.
+- **With no take**, it is held for the next one to be made. The last take deleted leaves
+  its own behind, so that the music stays as it is heard. A new song begins at 0.
+- **Not being undoable is safe**, as no command holds or depends on it: what a command
+  puts back is the take's audio, coverage and events, all of them of the singing, which is
+  not transposed. So a recording is undone and redone alike in any key, and undoing it
+  leaves the transposition as it is now. An undo back to where the session was saved
+  therefore does not make it a saved one if the key was changed since
+  (`backWhereSaved()`).
+
 ## Replace Take Audio from Recording
 
 **Takes > Replace Take Audio from Recording...** puts a take's singing back from a longer
@@ -444,13 +474,18 @@ back to any of them. A session closed without a save deletes nothing in its fold
 ```xml
 <takes active="Take 2">
   <take name="Take 1" audio="My Song.takes/take-20260920-101500.wav"/>
-  <take name="Take 2" audio=""/>
+  <take name="Take 2" audio="" transpose="1"/>
   <obsolete audio="My Song.takes/take-20260919-201000.wav"/>
 </takes>
 ```
 
+`transpose` is the take's transposition in semitones, left out at 0, so that a session
+that uses none is written as before there was one. On `<takes>` itself it is that of a
+session with no take, and is written only then.
+
 Older builds read `<take>` and pass over `<obsolete>`: a session saved by one of them
-loses its list, and what was on it stays in the folder.
+loses its list, and what was on it stays in the folder. They pass over `transpose` too:
+every take opens in the song's own key, and a save by one of them loses it.
 
 `MainWindowBase::toXml()` writes the whole document in one call with no hook, so
 `MainWindow::toXml()` buffers it and inserts the element before `</sv>`. A take's waveform
@@ -466,10 +501,12 @@ base call so the queued `analyseRestoredSingingModel()` stands aside):
    background music, which `adoptBackgroundMusic()` has claimed by then. Current sessions
    carry no take's audio, older ones do — keep it.
 2. No `<takes>` element: an old session. Derived layers and take-named layers go too.
-3. Reserve names, add each take, read coverage from its strip, resolve its audio path
-   against the `.ton`'s directory. Record what the file names, and delete what it lists
-   as obsolete, unless a file it names is missing ([above](#files-on-disk)).
-4. `activateTake()` — the same path a switch uses. **Nothing is analysed.**
+3. Reserve names, add each take with its transposition, read coverage from its strip,
+   resolve its audio path against the `.ton`'s directory. Record what the file names, and
+   delete what it lists as obsolete, unless a file it names is missing
+   ([above](#files-on-disk)).
+4. `activateTake()` — the same path a switch uses. **Nothing is analysed.** Then
+   `syncTransposition()`, with or without a take.
 5. Missing audio is reported in **one** warning naming the folder. The take still shows
    pitch, notes and coverage. Recording into it is refused: the splice needs the file.
 6. Opening is not a change: `documentRestored()` unless already modified.

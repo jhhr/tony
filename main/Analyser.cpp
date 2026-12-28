@@ -95,6 +95,7 @@ Analyser::Analyser(ColorScheme colorScheme) :
     m_paneStack(0),
     m_pane(0),
     m_currentCandidate(-1),
+    m_displayRatio(1.0),
     m_reAnalysisDone(false),
     m_candidatesVisible(false),
     m_currentAsyncHandle(0),
@@ -270,6 +271,7 @@ Analyser::doAllAnalyses(bool withPitchTrack)
 
     stackLayers();
 
+    applyDisplayRatio();
     emit layersChanged();
 
     return warning;
@@ -421,6 +423,24 @@ Analyser::setDisplayFrequencyExtents(double min, double max)
 }
 
 void
+Analyser::setDisplayRatio(double ratio)
+{
+    m_displayRatio = ratio;
+    applyDisplayRatio();
+}
+
+void
+Analyser::applyDisplayRatio()
+{
+    for (Component c : { Spectrogram, PitchTrack, Notes }) {
+        if (m_layers[c]) m_layers[c]->setDisplayRatio(m_displayRatio);
+    }
+    for (Layer *layer : m_reAnalysisCandidates) {
+        layer->setDisplayRatio(m_displayRatio);
+    }
+}
+
+void
 Analyser::getPitchOnShow(sv_frame_t start, sv_frame_t end,
                          std::vector<double> &values) const
 {
@@ -431,7 +451,7 @@ Analyser::getPitchOnShow(sv_frame_t start, sv_frame_t end,
             (m_layers[PitchTrack]->getModel());
         if (model) {
             for (const Event &e : model->getEventsSpanning(start, end - start)) {
-                values.push_back(e.getValue());
+                values.push_back(e.getValue() * m_displayRatio);
             }
         }
     }
@@ -443,7 +463,7 @@ Analyser::getPitchOnShow(sv_frame_t start, sv_frame_t end,
             (m_layers[Notes]->getModel());
         if (model) {
             for (const Event &e : model->getEventsSpanning(start, end - start)) {
-                values.push_back(e.getValue());
+                values.push_back(e.getValue() * m_displayRatio);
             }
         }
     }
@@ -994,6 +1014,7 @@ Analyser::addEmptyAnalyses()
     silenceSecondaryAnalysisLayers();
     stackLayers();
 
+    applyDisplayRatio();
     emit layersChanged();
 
     return "";
@@ -1352,6 +1373,7 @@ Analyser::makeVoiceCandidates()
     m_candidatesVisible = !show; // to ensure the following takes effect
     showPitchCandidates(show);
 
+    applyDisplayRatio();
     emit layersChanged();
     emit pitchCandidatesReady();
 }
@@ -1372,6 +1394,7 @@ Analyser::adoptCandidate(TimeValueLayer *t)
         (ColourDatabase::getInstance()->getColourIndex(tr("Bright Orange")));
     t->setPresentationName("candidate");
     t->setSavedInSession(false);
+    t->setDisplayRatio(m_displayRatio);
     m_document->attachLayerToView(m_pane, t);
     m_reAnalysisCandidates.push_back(t);
 }
@@ -2161,6 +2184,7 @@ Analyser::layersCreated(Document::LayerCreationAsyncHandle handle,
         }
     }
 
+    applyDisplayRatio();
     emit layersChanged();
 
     // They may have finished already, and then say so no more

@@ -32,6 +32,7 @@ using namespace sv;
 SingingTakes::SingingTakes(QObject *parent) :
     QObject(parent),
     m_active(-1),
+    m_transposition(0),
     m_named(0)
 {
 }
@@ -45,6 +46,7 @@ SingingTakes::clear()
 {
     m_takes.clear();
     m_active = -1;
+    m_transposition = 0;
     m_named = 0;
     m_reserved.clear();
     m_superseded.clear();
@@ -93,6 +95,34 @@ SingingTakes::getCoverage() const
     return take ? take->coverage : empty;
 }
 
+int
+SingingTakes::getTransposition() const
+{
+    const Take *take = activeTake();
+    return take ? take->transposition : m_transposition;
+}
+
+void
+SingingTakes::setTransposition(int semitones)
+{
+    semitones = std::max(minTransposition,
+                         std::min(maxTransposition, semitones));
+    if (activeTake()) {
+        m_takes[m_active].transposition = semitones;
+    } else {
+        m_transposition = semitones;
+    }
+}
+
+QString
+SingingTakes::transpositionText(int semitones)
+{
+    if (semitones > 0) return QString("+%1").arg(semitones);
+    // A minus sign: a hyphen is too short to be seen in a toolbar
+    if (semitones < 0) return QChar(0x2212) + QString::number(-semitones);
+    return "0";
+}
+
 QString
 SingingTakes::getActiveName() const
 {
@@ -136,6 +166,7 @@ QString
 SingingTakes::addTake(QString name)
 {
     Take take;
+    take.transposition = getTransposition();
 
     if (name != "" && indexOf(name) < 0) {
         take.name = name;
@@ -214,10 +245,14 @@ SingingTakes::removeTake(int index)
 {
     if (index < 0 || index >= int(m_takes.size())) return false;
 
+    // For if it is the last one: the music stays as it is heard
+    int transposition = getTransposition();
+
     m_takes.erase(m_takes.begin() + index);
 
     if (m_takes.empty()) {
         m_active = -1;
+        m_transposition = transposition;
     } else if (index < m_active) {
         --m_active;
     } else if (index == m_active) {

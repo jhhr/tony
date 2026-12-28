@@ -45,7 +45,8 @@ AlternatePitchTrack::AlternatePitchTrack(QObject *parent) :
     m_pane(nullptr),
     m_layer(nullptr),
     m_octaves(-1),
-    m_followed(false)
+    m_followed(false),
+    m_displayRatio(1.0)
 {
     // An edit to the reference, or pYIN filling it in, is a burst of
     // changes; copy once when it is over
@@ -165,6 +166,13 @@ AlternatePitchTrack::takeLayer(Document *document, Pane *pane,
 }
 
 void
+AlternatePitchTrack::setDisplayRatio(double ratio)
+{
+    m_displayRatio = ratio;
+    if (m_layer) m_layer->setDisplayRatio(ratio);
+}
+
+void
 AlternatePitchTrack::configureLayer()
 {
     if (!m_layer) return;
@@ -173,6 +181,7 @@ AlternatePitchTrack::configureLayer()
     m_layer->setPresentationName(tr("Alternate Pitch Track"));
     m_layer->setVerticalScale(TimeValueLayer::AutoAlignScale);
     m_layer->setPlotStyle(TimeValueLayer::PlotPoints);
+    m_layer->setDisplayRatio(m_displayRatio);
 
     // There are two pitch tracks to be heard already
     if (auto params = m_layer->getPlayParameters()) {

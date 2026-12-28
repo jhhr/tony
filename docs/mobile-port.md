@@ -257,8 +257,12 @@ it, which is how it is tested. It is not kept in the settings.
   toggle, in the bottom toolbars.
 - Switching off puts back exactly what switching on changed, except the tool mode, which
   stays Navigate.
-- The toolbar is about 700 dp wide: on a screen narrower than that in landscape, its last
-  buttons go into the toolbar's » menu.
+- On a screen in landscape narrower than the toolbar, its last buttons go into the
+  toolbar's » menu. It was about 700 dp wide when it was made; since then the input meter
+  has joined it, and with the tests' fonts on Linux it is 842 to 881 dp (2026-12-23), so
+  that at the phone's 817 the button for the bottom toolbars is behind the ». How wide it
+  is with the phone's own fonts is still to be seen
+  ([manual-checklist.md](manual-checklist.md), section 6).
 - Landscape only: the Android manifest's `sensorLandscape`.
 
 ### Touch
@@ -345,10 +349,11 @@ widget is made), with the arithmetic in `PopupArea`:
 - The other dialogs are Qt's, as on the desktop. In a window the size of the user's phone
   (923 x 411 dp less its safe area: 817 x 387) with the compact layout, at fonts of 12, 15
   and 17 px, these fit: message boxes, the take name, Open Location, Edit Display Extents,
-  the lyrics' word and shift dialogs. What's New does not (its minimum of 520 x 450 grows
-  with the font, to about 624 x 540), nor About at 17 px (537 x 393), and the Key and
-  Mouse Reference has no parent, so Qt places it. No cause common to them was found. Tony
-  has no Preferences dialog.
+  the lyrics' word and shift dialogs. About, What's New and the welcome are a
+  `TextDialog`, which is made to fit. The Key and Mouse Reference has no parent, so Qt
+  places it. Tony has no Preferences dialog.
+- Every `QDialog` has a line around it, drawn by `TouchMenuStyle`: Android frames no
+  window, and without it a dialog runs into the window behind it, of the same grey.
 
 ### Headphones
 

@@ -110,10 +110,19 @@ public:
     bool getDisplayFrequencyExtents(double &min, double &max);
     bool setDisplayFrequencyExtents(double min, double max);
 
+    // Show the pitch track, the notes, the pitch candidates and the
+    // spectrogram as so many times the pitch they have: as high as they
+    // are heard, when the music is played transposed.  Their models stay
+    // as they are, in the key of the audio, and so does everything here
+    // that takes or gives a frequency, but for getPitchOnShow().  Kept for
+    // the layers that come later, until it is set again
+    void setDisplayRatio(double ratio);
+    double getDisplayRatio() const { return m_displayRatio; }
+
     // Add to values, in Hz, those of the pitch track and the notes that
     // are drawn between the frames start and end, of whichever of the
-    // two are on show: the pitch a zoom of the frequency range keeps in
-    // view (TouchGestures)
+    // two are on show, as they are shown: the pitch a zoom of the
+    // frequency range keeps in view (TouchGestures)
     void getPitchOnShow(sv::sv_frame_t start, sv::sv_frame_t end,
                         std::vector<double> &values) const;
 
@@ -586,6 +595,9 @@ protected:
     FrequencyRange m_reAnalysingRange;
     std::vector<sv::Layer *> m_reAnalysisCandidates;
     int m_currentCandidate;
+
+    double m_displayRatio;
+    void applyDisplayRatio();
     bool m_reAnalysisDone;
     bool m_candidatesVisible;
     sv::Document::LayerCreationAsyncHandle m_currentAsyncHandle;

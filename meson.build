@@ -570,6 +570,28 @@ else
     error('This operating system ("' + system + '") is not supported by this build file')
 endif # system
 
+# FFTW can be told to lock its planner, which main/SharedFftw needs where
+# both bqfft and Rubber Band use FFTW. The function is in a library of its
+# own, which comes with FFTW on Linux and in MSYS2. fftw3.h declares it
+# whether it is there or not, so what counts is whether it links. Neither
+# macOS nor Android is looked at: Rubber Band has another FFT there (vDSP
+# by default, and its own by deploy/android/build-deps.sh), and the FFTW
+# built for them need not have the library
+fftw3_threads_dep = []
+have_fftw_planner_lock = false
+if system == 'linux' or system == 'windows'
+  _fftw3_threads = meson.get_compiler('cpp').find_library('fftw3_threads', required: false)
+  if _fftw3_threads.found() and meson.get_compiler('cpp').has_function(
+      'fftw_make_planner_thread_safe', dependencies: _fftw3_threads)
+    fftw3_threads_dep = _fftw3_threads
+    have_fftw_planner_lock = true
+    tony_defines += [
+      '-DHAVE_FFTW_PLANNER_LOCK',
+    ]
+  endif
+endif
+config_summary += { 'FFTW planner lock': have_fftw_planner_lock }
+
 all_include_dirs = include_directories(
   [
     'bqvec',
@@ -1096,6 +1118,7 @@ svapp_files = [
   'svapp/audio/EffectWrapper.cpp',
   'svapp/audio/PlaySpeedRangeMapper.cpp',
   'svapp/audio/TimeStretchWrapper.cpp',
+  'svapp/audio/TransposingReader.cpp',
   'svapp/framework/Document.cpp',
   'svapp/framework/MainWindowBase.cpp',
   'svapp/framework/SVFileReader.cpp',
@@ -1254,6 +1277,7 @@ tony_app_files = [
   'main/CheckInputLevelDialog.cpp',
   'main/CompactLayout.cpp',
   'main/CoverageStrip.cpp',
+  'main/DialogParts.cpp',
   'main/HotkeyReference.cpp',
   'main/HotkeyTable.cpp',
   'main/HotkeysDialog.cpp',
@@ -1266,16 +1290,18 @@ tony_app_files = [
   'main/LyricsSize.cpp',
   'main/Analyser.cpp',
   'main/MainWindow.cpp',
-  'main/NetworkPermissionTester.cpp',
   'main/PaneUtils.cpp',
   'main/PlotSize.cpp',
+  'main/SharedFftw.cpp',
   'main/SongScrollBar.cpp',
   'main/TakeCommands.cpp',
   'main/TakeLayers.cpp',
   'main/TakeRecordingSearch.cpp',
+  'main/TextDialog.cpp',
   'main/TouchGestures.cpp',
   'main/TouchMenuStyle.cpp',
   'main/VoiceThresholdMenu.cpp',
+  'main/WelcomeDialog.cpp',
 ]
 
 if system == 'android'
@@ -1316,9 +1342,11 @@ tony_app_moc_headers = [
   'main/PlotSize.h',
   'main/SongScrollBar.h',
   'main/TakeRecordingSearch.h',
+  'main/TextDialog.h',
   'main/TouchGestures.h',
   'main/TouchMenuStyle.h',
   'main/VoiceThresholdMenu.h',
+  'main/WelcomeDialog.h',
 ]
 
 if dev_checks
@@ -1426,6 +1454,7 @@ tony_app_lib = static_library(
     svcore_dep,
     qt_dep,
     feature_dependencies,
+    fftw3_threads_dep,
   ],
   cpp_args: [
     feature_defines,
@@ -1734,11 +1763,14 @@ if system != 'android'
     'main/test/TestRecordWorkflow.h',
     'main/test/TestLyricsLayer.h',
     'main/test/TestPlotSize.h',
+    'main/test/TestDisplayRatio.h',
+    'main/test/TestWelcomeDialog.h',
     'main/test/TestUiChecks.h',
     'main/test/TestAudioCheck.h',
     'main/test/TestTouchGestures.h',
     'main/test/TestCompactLayout.h',
     'main/test/TestTouchMenuStyle.h',
+    'main/test/TestTransposition.h',
   ]
 
   tony_app_test_moc_files = qt.preprocess(

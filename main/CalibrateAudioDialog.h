@@ -33,7 +33,7 @@ class QHBoxLayout;
 class QLabel;
 class QProgressBar;
 class QPushButton;
-class QScrollArea;
+class ScrollingText;
 class QStackedWidget;
 
 /**
@@ -213,12 +213,12 @@ private:
 
     QStackedWidget *m_pages;
     QLabel *m_instructions;
-    QScrollArea *m_instructionsArea;
+    ScrollingText *m_instructionsArea;
     QLabel *m_step;
     QProgressBar *m_bar;
     QLabel *m_timeLeft;
     QLabel *m_resultText;
-    QScrollArea *m_resultArea;
+    ScrollingText *m_resultArea;
 
     QHBoxLayout *m_buttons;
     QRect m_fitted;
@@ -249,15 +249,10 @@ private:
     /// something is going on)
     void indicate(QString text, int permille);
 
-    /// Sized for the page on show, within windowArea(), and placed there:
-    /// centred if the dialog is about to be shown, else kept where it is
+    /// Sized for the page on show, within the window's room for it
+    /// (DialogParts::roomIn()), and placed there: centred if the dialog
+    /// is about to be shown, else kept where it is
     void fitToWindow();
-
-    /// The part of the screen the dialog may cover: the window, less its
-    /// safe area margins (a phone's bars and camera cutout), within the
-    /// screen's available geometry; the screen's, while the window is
-    /// not on show
-    QRect windowArea() const;
 
     /// The dialog's height at width, all of the page's text on show
     int heightFor(int width) const;

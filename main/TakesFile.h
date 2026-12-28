@@ -30,7 +30,7 @@ class QXmlStreamReader;
  *
  *     <takes active="Take 2">
  *       <take name="Take 1" audio="My Song.takes/take-1.wav"/>
- *       <take name="Take 2" audio=""/>
+ *       <take name="Take 2" audio="" transpose="1"/>
  *       <obsolete audio="My Song.takes/take-0.wav"/>
  *     </takes>
  *
@@ -39,7 +39,9 @@ class QXmlStreamReader;
  * named after the take (TakeLayers), and comes back with it.  This element
  * says which takes there are, which of them was on show, and where each
  * one's audio is; a take with no recording in it yet has an empty audio
- * path.  An <obsolete> names a file in the session's takes folder that the
+ * path.  "transpose" is the take's transposition in semitones, left out
+ * when it is none; on the <takes> itself, that of a session with no take
+ * yet.  An <obsolete> names a file in the session's takes folder that the
  * session named before and does not now: the next opening of the session
  * deletes it, if it is still there (removeObsoleteFiles()).
  *
@@ -54,6 +56,7 @@ public:
     struct Take {
         QString name;
         QString audioPath; // "" for a take with no recording in it yet
+        int transposition = 0;
     };
 
     struct Takes {
@@ -61,6 +64,9 @@ public:
 
         /// The name of the take that was on show
         QString active;
+
+        /// The transposition for the first take, where there is none yet
+        int transposition = 0;
 
         /// The file had a `<takes>` element at all
         bool found = false;

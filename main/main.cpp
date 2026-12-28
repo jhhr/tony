@@ -15,6 +15,7 @@
 
 #include "MainWindow.h"
 #include "CompactLayout.h"
+#include "WelcomeDialog.h"
 
 #include "system/System.h"
 #include "system/Init.h"
@@ -527,6 +528,8 @@ main(int argc, char **argv)
         
     if (splash) splash->finish(gui);
     delete splash;
+
+    WelcomeDialog::openIfNew(gui);
 
     int rv = application.exec();
 

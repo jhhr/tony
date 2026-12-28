@@ -12,11 +12,12 @@ Linux and macOS ones build the upstream way. All three run the test suites
 next (`actions/cache`): the libraries, about two thirds of the build, rarely change. The
 Android one builds the APK with the scripts a cloud session uses, and runs no tests. The
 workflows run on pull requests, and on `default` once one is merged into it; a branch with
-no pull request is not built. MSYS2's `mingw64` repository dropped `rubberband` and
-`libid3tag` in October 2026, and by December `serd`, `sord`, `zix` (which `sord` needs) and
-`vamp-plugin-sdk` (which `rubberband` needs), as it has many other packages (`ucrt64` still
-has them): the Windows workflow installs their last `mingw64` builds by URL with `pacman
--U`, and a machine set up afresh needs the same. pacman skips a package whose dependency it
+no pull request is not built. MSYS2's `mingw64` repository has been dropping packages since
+October 2026 (`ucrt64` still has them), by now seventeen that Tony needs, Qt, FFTW, Boost
+and Rubber Band among them: the Windows workflow installs their last `mingw64` builds by URL
+with `pacman -U`, and a machine set up afresh needs the same. When its `setup-msys2` step
+fails with `target not found`, another has gone: move it, and whatever it depends on that
+has gone too, to the `dropped-packages` step. pacman skips a package whose dependency it
 cannot find with only a warning; the workflow's `pacman -Q` afterwards fails instead.
 
 # Building on Windows (MSYS2 MinGW-w64)
@@ -114,6 +115,16 @@ echo "exit:$?" >> tmp/build.log
   After a change to how the dev checks are wired in, set up a `release` build directory
   and build it: it must compile with no `main/dev/` file
   ([calibrate-audio.md](calibrate-audio.md), §6).
+- **`fftw3_threads`**, a library that comes with FFTW, holds the function that has FFTW
+  lock its planner, which Tony needs where Rubber Band uses FFTW as bqfft does
+  ([architecture.md](architecture.md#the-two-fft-libraries)). It is looked for on Linux
+  (Ubuntu's `libfftw3-dev` has it) and on Windows (MSYS2's `fftw` package has it, and
+  `Tony.exe` then loads `libfftw3_threads-3.dll` as well). It is not looked for on macOS or
+  Android, where Rubber Band has another FFT: its own on Android, and vDSP by default on
+  macOS, which was not checked. The summary at the end of `meson setup` says `FFTW planner
+  lock: YES` or `NO`. With a `NO` the build goes on without a word, but Tony can crash when
+  the two libraries make or destroy an FFT at the same time, and the app suite's
+  `shares_fftw_with_bqfft` crashes or hangs: on Linux and Windows, install the library.
 - Windows headers define macros named `near` and `far` (empty), `min`, `max`, `ERROR`, `IN`
   and `OUT`. Do not use them as identifiers: a build on Linux does not catch it, but
   compiling a file there with `-Dnear= -Dfar=` does, for those two.
@@ -181,7 +192,7 @@ Then, from the repository root:
 ninja -j 4 -C build tony pyin.so chp.so test-tony-core test-tony-app test-tony-dev test-pyin > tmp/build.log 2>&1
 echo "exit:$?" >> tmp/build.log; tail -20 tmp/build.log
 deploy/linux/run-tests.sh test-tony-core     # a few seconds
-deploy/linux/run-tests.sh test-tony-app      # under two minutes
+deploy/linux/run-tests.sh test-tony-app      # two and a half minutes
 deploy/linux/run-tests.sh test-tony-dev      # when AGENTS.md says to run it; two minutes
 build/test-pyin > tmp/test-pyin.log 2>&1; echo "exit:$?"   # when pyin/ changed; seconds
 ```
@@ -191,7 +202,8 @@ several processes, each with a shard of every suite ([testing.md](testing.md#run
 `test-pyin` is Boost.Test, not QtTest, and is run as it is.
 The one-process runs of AGENTS.md work too, from `build/`.
 
-Measured on 2026-09-26 (the sharded runs on 2026-09-27 as well):
+Measured on 2026-09-26 (the sharded runs on 2026-09-27 as well), the app suite again on
+2026-12-23:
 
 | | |
 | --- | --- |
@@ -200,7 +212,7 @@ Measured on 2026-09-26 (the sharded runs on 2026-09-27 as well):
 | A session's first build, with the setup script's ccache | 3.7 minutes, in the background |
 | Linking `tony` and the three test executables | 3 s with mold, 12 s with GNU ld |
 | Core suite | 5 to 8 s in eight processes |
-| App suite | 628 s in one process; 98 to 113 s in eight |
+| App suite | 628 s in one process, 98 to 113 s in eight; in December, with more tests, 1017 s and 147 s |
 | Development checks' suite | 444 s in one process; 110 to 121 s in eight |
 
 Why each part is as it is:
@@ -247,7 +259,7 @@ change can be checked without them. The Windows workflow's build and suites are
 `build.bat test` on the Windows machine; the macOS one has no stand-in.
 
 ```sh
-deploy/linux/ci-local.sh linux             # about 12 min, and 4 more for a session's first build
+deploy/linux/ci-local.sh linux             # 20 min or so, and 4 more for a session's first build
 deploy/linux/ci-local.sh --quick linux     # about 3 min, and the same 4
 deploy/linux/ci-local.sh android           # 2 min once Qt for Android is built; see below
 deploy/linux/ci-local.sh all               # Linux, then Android
@@ -258,8 +270,9 @@ deploy/linux/ci-local.sh all               # Linux, then Android
   failed, as the workflow's steps do. `--quick` runs the core and app suites in one
   process per core instead, half of `run-tests.sh`'s default, to load the machine less:
   the tests that share a process are then others ([testing.md](testing.md#running)).
-  Expect `live_dots_under_the_cursor` to fail here either way
-  ([testing.md](testing.md#running)).
+  Expect `calibrate_audio_small_during_a_check` to fail here: with Qt 6.4 in a cloud
+  session the line in the status bar comes out wider than half the window. It passes on
+  CI's runner, and why the two differ has not been looked into.
 - **`android`** runs `deploy/android/`'s five scripts in the workflow's order. The first
   run in a session builds Qt for Android and the C libraries into `/opt/android`, which
   the environment's snapshot cannot hold: about 25 minutes more.
@@ -398,18 +411,28 @@ What `build-apk.sh` does, and why:
   says which commit ran. Hence:
   - CI's checkout fetches the whole history (`fetch-depth: 0`). A cloud session's clone is
     shallow and counts fewer commits. Android refuses an APK with a lower version code than
-    the one installed, so an APK from a session does not install over one from CI without
-    uninstalling first, which loses the app's settings and log.
+    the one installed, unless it is installed with `adb install -r -d`.
   - `repoint-lock.json` ends with a newline, as repoint writes it. CI runs `./repoint
     install`, which writes the file afresh: without the newline its tree counted as changed,
     and every APK it built said `+`.
+- **The key.** Android updates an installed app only with an APK signed with the same key;
+  with another it answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and uninstalling first
+  loses the app's settings, its log and what it keeps in its own storage. Gradle signs
+  with `~/.android/debug.keystore` and makes one up where there is none, which on a fresh
+  machine is always. (`ANDROID_USER_HOME` names another folder for it, and so, less
+  expectedly, does `XDG_CONFIG_HOME`, which GitHub's runners set: the workflow sets the
+  first.) So CI is given one that is kept, the repository's Actions secret
+  `ANDROID_DEBUG_KEYSTORE` ([below](#the-key-that-ci-signs-with)). A cloud session has
+  not, so its APK does not install over one from CI. The script prints the SHA-256 of the
+  certificate it signed with: the same in two builds' logs, the one updates the other.
 - **It deletes Gradle's last APK first.** Gradle packages a debug APK over its last one,
   and a library that changed leaves the old one's space in the file: 7 MB more each time
   Tony's library changes.
-- **It runs Gradle again**, up to three runs in all, when one fails on 429 Too Many
-  Requests, a reset or a timeout: Gradle's first run fetches the Android Gradle plugin from
-  Google's repository and more from Maven Central, which has answered 429. On a 403 it
-  names the host that was refused.
+- **It runs Gradle again**, up to five runs over a quarter of an hour, when one fails on 429
+  Too Many Requests, a reset or a timeout: Gradle's first run fetches the Android Gradle
+  plugin from Google's repository and more from Maven Central, which has answered 429 for
+  minutes on end, to CI's runners and to a cloud session. Each run goes on from what the
+  last one got. On a 403 it names the host that was refused.
 
 On CI, `android.yml` runs the five scripts on GitHub's `ubuntu-24.04`, after `./repoint
 install` as the other workflows do. It first deletes the runner's own Android SDK and .NET,
@@ -417,6 +440,35 @@ for the disk the Qt build needs, and points the `ANDROID_*` variables at the scr
 and NDK, the runner's being other versions. Qt for Android and the C libraries are cached,
 each under a key made from the script that builds it and `setup-toolchain.sh`, and saved as
 soon as they are built, so that a later step's failure does not cost them; a change to one
-of those scripts builds it again, and the two from nothing take most of an hour there. The
-APK is kept as the run's artifact `Tony-debug-apk`; after a failure, `/opt/android/logs` as
-`android-logs`.
+of those scripts builds it again, and the two from nothing take most of an hour there. What
+Gradle fetches is cached too, by Qt's version, which decides what that is: with all of it,
+Gradle asks the network for nothing. A run that Maven Central turned away keeps what it
+got, under a key of its own (`-part-`), for the next to go on from. The APK is kept as the
+run's artifact `Tony-debug-apk`; after a failure, `/opt/android/logs` as `android-logs`.
+
+### The key that CI signs with
+
+The repository is public, so the key is not in it: whoever had it could sign an APK that a
+phone takes for an update of Tony, with its data and its access to all files. It is the
+secret `ANDROID_DEBUG_KEYSTORE`, a keystore in base64, which the workflow puts in place for
+the packaging alone and removes again; it then checks that the APK's certificate is that
+key's, and fails if it is not. Without the secret the APK gets a key made up for
+it, with a warning on the run; so does one from a fork's pull request, to which GitHub
+gives no secrets. That holds for the `pull_request` trigger only: **never run the workflow
+on `pull_request_target` or `workflow_run`**, which do give them. Whoever can push to the
+repository can use the key, and read it.
+
+GitHub does not show a secret again, so the keystore has to be kept somewhere else as
+well. Losing it, or replacing it, means uninstalling Tony once more. It was made so, in Git
+Bash, in a folder outside the repository:
+
+```sh
+MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 10950 \
+    -subj "/CN=Tony debug" -keyout key.pem -out cert.pem
+openssl pkcs12 -export -inkey key.pem -in cert.pem -name androiddebugkey \
+    -passout pass:android -out tony-debug.keystore
+base64 -w0 tony-debug.keystore | gh secret set ANDROID_DEBUG_KEYSTORE --repo jhhr/tony
+```
+
+The name `androiddebugkey` and the password `android` are what Gradle expects of a debug
+keystore. The password protects nothing: the file is the secret.

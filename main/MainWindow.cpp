@@ -16,9 +16,9 @@
 #include "../version.h"
 
 #include "MainWindow.h"
-#include "NetworkPermissionTester.h"
 #include "Analyser.h"
 #include "CompactLayout.h"
+#include "SharedFftw.h"
 #include "SongScrollBar.h"
 #include "PlotSize.h"
 #include "LyricsSize.h"
@@ -35,9 +35,11 @@
 #include "TakeLayers.h"
 #include "SessionXml.h"
 #include "TakesFile.h"
+#include "TextDialog.h"
 #include "TouchGestures.h"
 #include "VoiceThreshold.h"
 #include "VoiceThresholdMenu.h"
+#include "WelcomeDialog.h"
 #include "InputChannelMenu.h"
 #include "InputDeviceMenu.h"
 #include "InputDevice.h"
@@ -74,7 +76,6 @@
 #endif
 
 #include "framework/Document.h"
-#include "framework/VersionTester.h"
 
 #include <bqaudioio/AudioFactory.h>
 
@@ -152,8 +153,6 @@
 #include <QScrollArea>
 #include <QPainter>
 #include <QWidgetAction>
-#include <QTextEdit>
-#include <QDialogButtonBox>
 #include <QActionGroup>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -212,6 +211,14 @@ MainWindow::MainWindow(AudioMode audioMode,
     m_showAlternatePitch(nullptr),
     m_alternatePitchUpAction(nullptr),
     m_alternatePitchDownAction(nullptr),
+    m_transposeMenu(nullptr),
+    m_transposeUpAction(nullptr),
+    m_transposeDownAction(nullptr),
+    m_transposeUpOctaveAction(nullptr),
+    m_transposeDownOctaveAction(nullptr),
+    m_transposeToOriginalAction(nullptr),
+    m_transpositionLabel(nullptr),
+    m_transposedSinceSaved(false),
     m_referencePitchHiddenForTake(false),
     m_singingPitchHiddenForTake(false),
     m_singingNotesHiddenForTake(false),
@@ -312,6 +319,11 @@ MainWindow::MainWindow(AudioMode audioMode,
     m_lastRecordingRate(0),
     m_audioRunning(false)
 {
+    // Before anything can use an FFT. Nothing the base class makes has
+    // one yet: the play source makes its stretchers, and starts its
+    // thread, when it is given something to play
+    shareFftw();
+
     setWindowTitle(QApplication::applicationName());
 
     // Called from the audio callback: see recordingStarted()
@@ -631,6 +643,13 @@ MainWindow::MainWindow(AudioMode audioMode,
             m_activityLog, SLOT(activityHappened(QString)));
     connect(CommandHistory::getInstance(), SIGNAL(activity(QString)),
             m_activityLog, SLOT(activityHappened(QString)));
+
+    // In place of the base class's connection to documentRestored() itself
+    disconnect(CommandHistory::getInstance(), SIGNAL(documentRestored()),
+               this, SLOT(documentRestored()));
+    connect(CommandHistory::getInstance(), &CommandHistory::documentRestored,
+            this, &MainWindow::backWhereSaved);
+
     connect(this, SIGNAL(activity(QString)),
             m_activityLog, SLOT(activityHappened(QString)));
     connect(this, SIGNAL(replacedDocument()), this, SLOT(documentReplaced()));
@@ -668,17 +687,6 @@ MainWindow::MainWindow(AudioMode audioMode,
     settings.setValue("zoom-default", 512);
     settings.endGroup();
     zoomDefault();
-
-    NetworkPermissionTester tester;
-    bool networkPermission = tester.havePermission();
-    if (networkPermission) {
-        m_versionTester = new VersionTester
-            ("sonicvisualiser.org", "latest-tony-version.txt", TONY_VERSION);
-        connect(m_versionTester, SIGNAL(newerVersionAvailable(QString)),
-                this, SLOT(newerVersionAvailable(QString)));
-    } else {
-        m_versionTester = 0;
-    }
 }
 
 MainWindow::~MainWindow()
@@ -1484,6 +1492,8 @@ MainWindow::setupTakesMenu()
 
     m_takesMenu->addSeparator();
 
+    setupTransposeMenu(m_takesMenu);
+
     m_replaceTakeAudioAction =
         new QAction(tr("Replace Take Audio from Re&cording..."), this);
     m_replaceTakeAudioAction->setStatusTip
@@ -1494,6 +1504,55 @@ MainWindow::setupTakesMenu()
             this, &MainWindow::replaceTakeAudioFromRecording);
     m_replaceTakeAudioAction->setEnabled(false);
     m_takesMenu->addAction(m_replaceTakeAudioAction);
+}
+
+void
+MainWindow::setupTransposeMenu(QMenu *takesMenu)
+{
+    // A setting of the take, not a change to its singing: it is not
+    // undoable, and leaves the undo history alone
+    QMenu *menu = takesMenu->addMenu(tr("&Transpose"));
+    menu->setTearOffEnabled(true);
+    menu->menuAction()->setEnabled(false);
+    m_transposeMenu = menu;
+
+    auto add = [&](QString text, QString tip, void (MainWindow::*slot)()) {
+        QAction *action = new QAction(text, this);
+        action->setStatusTip(tip);
+        connect(action, &QAction::triggered, this, slot);
+        action->setEnabled(false);
+        menu->addAction(action);
+        return action;
+    };
+
+    m_transposeUpAction = add
+        (tr("&Up a Semitone"),
+         tr("Transpose the music, with its pitch track and notes, up a semitone for this take"),
+         &MainWindow::transposeUp);
+    m_transposeDownAction = add
+        (tr("&Down a Semitone"),
+         tr("Transpose the music, with its pitch track and notes, down a semitone for this take"),
+         &MainWindow::transposeDown);
+    menu->addSeparator();
+    m_transposeUpOctaveAction = add
+        (tr("Up an &Octave"),
+         tr("Transpose the music, with its pitch track and notes, up an octave for this take"),
+         &MainWindow::transposeUpOctave);
+    m_transposeDownOctaveAction = add
+        (tr("Down an O&ctave"),
+         tr("Transpose the music, with its pitch track and notes, down an octave for this take"),
+         &MainWindow::transposeDownOctave);
+    menu->addSeparator();
+    m_transposeToOriginalAction = add
+        (tr("Original &Key"),
+         tr("Play the music in its own key for this take"),
+         &MainWindow::transposeToOriginal);
+
+    // The first two are in the toolbar as well, which shows this text
+    m_transposeUpAction->setIconText("+");
+    m_transposeUpAction->setToolTip(m_transposeUpAction->statusTip());
+    m_transposeDownAction->setIconText(QChar(0x2212)); // a minus sign
+    m_transposeDownAction->setToolTip(m_transposeDownAction->statusTip());
 }
 
 void
@@ -2121,6 +2180,27 @@ MainWindow::openAudioIO()
 }
 #endif
 
+namespace {
+
+// The space between two groups of a toolbar's buttons: most wide where
+// there is room, closing to least before the toolbar has to put buttons
+// away behind the one at its end
+class ToolBarGap : public QWidget
+{
+public:
+    ToolBarGap(int most, int least) : m_most(most), m_least(least) {
+        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+    }
+    QSize sizeHint() const override { return QSize(m_most, 0); }
+    QSize minimumSizeHint() const override { return QSize(m_least, 0); }
+
+private:
+    int m_most;
+    int m_least;
+};
+
+}
+
 void
 MainWindow::setupToolbars()
 {
@@ -2365,6 +2445,12 @@ MainWindow::setupToolbars()
     addToolBar(Qt::BottomToolBarArea, toolbar);
     m_showAndPlayToolBar = toolbar;
 
+    // Between the groups of buttons
+    auto addGap = [&]() {
+        toolbar->addWidget(new ToolBarGap(m_viewManager->scalePixelSize(30),
+                                          m_viewManager->scalePixelSize(6)));
+    };
+
     // "Reference:" label before the reference-track button group
     {
         QLabel *refLabel = new QLabel(tr(" Reference:"));
@@ -2399,9 +2485,7 @@ MainWindow::setupToolbars()
     toolbar->addWidget(m_audioLPW);
 
     // Pitch (f0)
-    QLabel *spacer = new QLabel; // blank
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     m_showPitch = toolbar->addAction(il.load("values"), tr("Show Pitch Track"));
     m_showPitch->setCheckable(true);
@@ -2422,9 +2506,7 @@ MainWindow::setupToolbars()
     }
 
     // Notes
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     m_showNotes = toolbar->addAction(il.load("notes"), tr("Show Notes"));
     m_showNotes->setCheckable(true);
@@ -2445,9 +2527,7 @@ MainWindow::setupToolbars()
     }
 
     // Singing track pitch track — preceded by a "Singing:" section label
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     {
         QLabel *singLabel = new QLabel(tr("Singing:"));
@@ -2475,7 +2555,7 @@ MainWindow::setupToolbars()
     m_showSingingPitch->setEnabled(false);
 
     // Singing track notes
-    spacer = new QLabel;
+    QLabel *spacer = new QLabel; // blank
     spacer->setFixedWidth(m_viewManager->scalePixelSize(10));
     toolbar->addWidget(spacer);
 
@@ -2505,9 +2585,7 @@ MainWindow::setupToolbars()
 
     // Play reference track while recording — lets the singer hear the
     // reference audio through headphones to time their performance.
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     {
         QLabel *recLabel = new QLabel(tr("While recording:"));
@@ -2600,9 +2678,7 @@ MainWindow::setupToolbars()
 
     // The alternate pitch track: the reference pitch an octave or more
     // up or down, for the singer to follow in place of the reference.
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     {
         QLabel *followLabel = new QLabel(tr("Follow:"));
@@ -2636,11 +2712,49 @@ MainWindow::setupToolbars()
     connect(m_alternatePitchUpAction, SIGNAL(triggered()),
             this, SLOT(alternatePitchUp()));
 
+    // The music, and what is shown of it, a few semitones up or
+    // down: the take's transposition
+    addGap();
+
+    {
+        QLabel *transposeLabel = new QLabel(tr("Transpose:"));
+        QFont f = transposeLabel->font();
+        f.setPointSize(f.pointSize() - 1);
+        transposeLabel->setFont(f);
+        transposeLabel->setEnabled(false);
+        toolbar->addWidget(transposeLabel);
+    }
+
+    toolbar->addAction(m_transposeDownAction);
+    m_transpositionLabel = new QLabel;
+    m_transpositionLabel->setAlignment(Qt::AlignCenter);
+    m_transpositionLabel->setToolTip
+        (tr("How many semitones the music is transposed for this take"));
+    // As wide as the widest, so that the buttons stay under the pointer.
+    // By the label's own hint, which is wider than the text's advance
+    int widest = 0;
+    for (int semitones = SingingTakes::minTransposition;
+         semitones <= SingingTakes::maxTransposition; ++semitones) {
+        m_transpositionLabel->setText
+            (SingingTakes::transpositionText(semitones));
+        widest = std::max(widest, m_transpositionLabel->sizeHint().width());
+    }
+    m_transpositionLabel->setFixedWidth(widest);
+    m_transpositionLabel->setText(SingingTakes::transpositionText(0));
+    toolbar->addWidget(m_transpositionLabel);
+    toolbar->addAction(m_transposeUpAction);
+
+    // A button that shows text is only as tall as the text. As tall as
+    // those with icons, for a finger on the compact layout's panel
+    for (QAction *action: { m_transposeDownAction, m_transposeUpAction }) {
+        if (QWidget *button = toolbar->widgetForAction(action)) {
+            button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+        }
+    }
+
     // Background music section: an additional audio track that plays
     // alongside the reference track but is never analysed.
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     {
         QLabel *bgLabel = new QLabel(tr("Background:"));
@@ -2670,9 +2784,7 @@ MainWindow::setupToolbars()
     toolbar->addWidget(m_bgMusicLPW);
 
     // Spectrogram
-    spacer = new QLabel;
-    spacer->setFixedWidth(m_viewManager->scalePixelSize(30));
-    toolbar->addWidget(spacer);
+    addGap();
 
     if (!m_withSpectrogram)
     {
@@ -3125,6 +3237,7 @@ MainWindow::updateMenuStates()
     bool canChange = takeOperationsAllowed();
     emit canChangeTakes(canChange);
     emit canActOnTake(canChange && m_takes->getActiveIndex() >= 0);
+    updateTransposeActions();
 
     if (m_importLyricsAction) {
         m_importLyricsAction->setEnabled(lyricsImportAllowed());
@@ -3450,6 +3563,8 @@ MainWindow::updateLayerStatuses()
             (shown && !inTake && m_alternatePitch->canStep(false));
     }
 
+    updateTransposeActions();
+
     // Lyrics: shown or hidden once there are some
     if (m_showLyrics && m_lyrics) {
         m_showLyrics->setEnabled(m_lyrics->isShown());
@@ -3531,7 +3646,16 @@ MainWindow::documentModified()
 void
 MainWindow::documentRestored()
 {
+    m_transposedSinceSaved = false;
     MainWindowBase::documentRestored();
+}
+
+void
+MainWindow::backWhereSaved()
+{
+    // The history knows nothing of a change of the key: with one, there
+    // is still something to save
+    if (!m_transposedSinceSaved) documentRestored();
 }
 
 void
@@ -3656,6 +3780,7 @@ MainWindow::closeSession()
     m_takeFoldersMade.clear();
 
     m_takes->clear();
+    syncTransposition();
     m_takePosition = 0;
     m_takePreRoll = 0;
     m_takeEnd = -1;
@@ -4950,6 +5075,106 @@ MainWindow::stepAlternatePitch(bool up)
 }
 
 void
+MainWindow::transposeUp()
+{
+    transposeTo(m_takes->getTransposition() + 1);
+}
+
+void
+MainWindow::transposeDown()
+{
+    transposeTo(m_takes->getTransposition() - 1);
+}
+
+void
+MainWindow::transposeUpOctave()
+{
+    transposeTo(m_takes->getTransposition() + 12);
+}
+
+void
+MainWindow::transposeDownOctave()
+{
+    transposeTo(m_takes->getTransposition() - 12);
+}
+
+void
+MainWindow::transposeToOriginal()
+{
+    transposeTo(0);
+}
+
+void
+MainWindow::transposeTo(int semitones)
+{
+    // The singer is following it, or a check is measuring by it
+    if (!m_document || !getMainModel()) return;
+    if (m_recordTarget && m_recordTarget->isRecording()) return;
+    if (audioCheckRunning()) return;
+
+    int before = m_takes->getTransposition();
+    m_takes->setTransposition(semitones);
+    if (m_takes->getTransposition() == before) return;
+
+    // Whatever the take holds already: its singing is not transposed, and
+    // that it was sung in another key is the singer's business
+    syncTransposition();
+    documentModified();
+    m_transposedSinceSaved = true;
+
+    QString text = SingingTakes::transpositionText
+        (m_takes->getTransposition());
+    getStatusLabel()->setText(tr("Transposition: %1").arg(text));
+    emit activity(tr("Transpose to %1").arg(text));
+}
+
+void
+MainWindow::syncTransposition()
+{
+    int semitones = m_takes->getTransposition();
+
+    if (m_playSource) m_playSource->setTransposition(semitones);
+
+    // And what the pane shows of the reference as high as it is heard.
+    // Its models stay in the song's key, whatever the take
+    double ratio = std::pow(2.0, semitones / 12.0);
+    m_analyser->setDisplayRatio(ratio);
+    m_alternatePitch->setDisplayRatio(ratio);
+
+    updateTransposeActions();
+}
+
+void
+MainWindow::updateTransposeActions()
+{
+    if (!m_transposeUpAction) return;
+
+    int semitones = m_takes->getTransposition();
+    bool can = (m_document && getMainModel() &&
+                !(m_recordTarget && m_recordTarget->isRecording()) &&
+                !audioCheckRunning());
+
+    auto canMoveBy = [&](int by) {
+        return can &&
+            semitones + by >= SingingTakes::minTransposition &&
+            semitones + by <= SingingTakes::maxTransposition;
+    };
+
+    m_transposeMenu->menuAction()->setEnabled(can);
+    m_transposeUpAction->setEnabled(canMoveBy(1));
+    m_transposeDownAction->setEnabled(canMoveBy(-1));
+    m_transposeUpOctaveAction->setEnabled(canMoveBy(12));
+    m_transposeDownOctaveAction->setEnabled(canMoveBy(-12));
+    m_transposeToOriginalAction->setEnabled(can && semitones != 0);
+
+    if (m_transpositionLabel) {
+        m_transpositionLabel->setText
+            (SingingTakes::transpositionText(semitones));
+        m_transpositionLabel->setEnabled(can);
+    }
+}
+
+void
 MainWindow::syncAlternatePitchTrack()
 {
     // The reference pitch layer, and its model with it, is replaced
@@ -5459,6 +5684,11 @@ MainWindow::setupSingingTrackAnalyser(sv::ModelId singingModelId, bool deferAnal
 
     // Tear down any previous secondary analyser
     teardownSingingTrackAnalyser();
+
+    // The singing is heard as it was sung, however the music is transposed
+    if (m_playSource) {
+        m_playSource->setModelTransposable(singingModelId, false);
+    }
 
     // Create the secondary analyser with the singing-track colour scheme
     m_analyser2 = new Analyser(Analyser::SecondaryColors);
@@ -8106,9 +8336,13 @@ MainWindow::restoreTakes(QString sessionPath)
         }
     }
 
+    // Of no take, for a session without one: every take has its own
+    m_takes->setTransposition(stored.transposition);
+
     for (const TakesFile::Take &take : stored.takes) {
 
         QString name = m_takes->addTake(take.name);
+        m_takes->setTransposition(take.transposition);
 
         // The coverage of a take is stored in the regions of its own
         // coverage strip, which the document has put back into the pane
@@ -8185,6 +8419,7 @@ MainWindow::restoreTakes(QString sessionPath)
     } else {
         putOtherTakeLayersAway();
     }
+    syncTransposition();
 
     if (!missing.isEmpty()) {
         QMessageBox::warning
@@ -8883,6 +9118,7 @@ MainWindow::switchToTake(int index)
 
     deactivateTake();
     m_takes->setActiveIndex(index);
+    syncTransposition();
     bool ok = activateTake();
 
     updateTakeCombo();
@@ -9114,6 +9350,7 @@ MainWindow::deleteTakeAt(int index)
     }
 
     m_takes->removeTake(index);
+    syncTransposition();
 
     // A neighbour is the active take now, or there is none at all.  Its
     // audio has to be opened either way: the take that was deleted had it
@@ -11022,35 +11259,6 @@ MainWindow::whatsNew()
     QByteArray content = changelog.readAll();
     QString text = QString::fromUtf8(content);
 
-    QDialog *d = new QDialog(this);
-    d->setWindowTitle(tr("What's New"));
-        
-    QGridLayout *layout = new QGridLayout;
-    d->setLayout(layout);
-
-    int row = 0;
-    
-    QLabel *iconLabel = new QLabel;
-    iconLabel->setPixmap(QApplication::windowIcon().pixmap(64, 64));
-    layout->addWidget(iconLabel, row, 0);
-    
-    layout->addWidget
-        (new QLabel(tr("<h3>What's New in %1</h3>")
-                    .arg(QApplication::applicationName())),
-         row++, 1);
-    layout->setColumnStretch(2, 10);
-
-    QTextEdit *textEdit = new QTextEdit;
-    layout->addWidget(textEdit, row++, 1, 1, 2);
-
-    if (m_newerVersionIs != "") {
-        layout->addWidget(new QLabel(tr("<b>Note:</b> A newer version of %1 is available.<br>(Version %2 is available; you are using version %3)").arg(QApplication::applicationName()).arg(m_newerVersionIs).arg(TONY_VERSION)), row++, 1, 1, 2);
-    }
-    
-    QDialogButtonBox *bb = new QDialogButtonBox(QDialogButtonBox::Ok);
-    layout->addWidget(bb, row++, 0, 1, 3);
-    connect(bb, SIGNAL(accepted()), d, SLOT(accept()));
-    
     // Remove spurious linefeeds from DOS line endings
     text.replace('\r', "");
 
@@ -11070,15 +11278,13 @@ MainWindow::whatsNew()
     // Text leading up to that line-ending ":" becomes bold heading
     text.replace(QRegularExpression("\n(\\w[^:\n]+:)"), "\n<p><b>\\1</b></p>");
     
-    textEdit->setHtml(text);
-    textEdit->setReadOnly(true);
+    // The file is the original's, which this fork has not added to
+    text = tr("<h3>What's New</h3>"
+              "<p>This Tony is a fork, developed separately, and has had no "
+              "release of its own yet. These are the changes in the releases "
+              "of the original Tony, which it is built on.</p>") + text;
 
-    d->setMinimumSize(m_viewManager->scalePixelSize(520),
-                      m_viewManager->scalePixelSize(450));
-    
-    d->exec();
-
-    delete d;
+    (new TextDialog(this, tr("What's New"), text))->open();
 }
 
 QString
@@ -11113,8 +11319,9 @@ MainWindow::about()
 {
     QString aboutText;
 
-    aboutText += tr("<h3>About Tony</h3>");
-    aboutText += tr("<p>Tony is a program for interactive note and pitch analysis and annotation.</p>");
+    aboutText += tr("<h3>About Tony for singing practice</h3>");
+    aboutText += WelcomeDialog::purpose();
+    aboutText += WelcomeDialog::origin();
     aboutText += QString("<p><small>%1</small></p>").arg(getReleaseText());
     aboutText += tr("<p>Using Qt framework version %1.</p>")
         .arg(QT_VERSION_STR);
@@ -11128,67 +11335,16 @@ MainWindow::about()
         "License, or (at your option) any later version.<br>See the file "
         "COPYING included with this distribution for more information.</p>";
     
-    // use our own dialog so we can influence the size
-
-    QDialog *d = new QDialog(this);
-
-    d->setWindowTitle(tr("About %1").arg(QApplication::applicationName()));
-        
-    QGridLayout *layout = new QGridLayout;
-    d->setLayout(layout);
-
-    int row = 0;
-    
-    QLabel *iconLabel = new QLabel;
-    iconLabel->setPixmap(QApplication::windowIcon().pixmap(64, 64));
-    layout->addWidget(iconLabel, row, 0, Qt::AlignTop);
-
-    QLabel *mainText = new QLabel();
-    layout->addWidget(mainText, row, 1, 1, 2);
-
-    layout->setRowStretch(row, 10);
-    layout->setColumnStretch(1, 10);
-
-    ++row;
-
-    QDialogButtonBox *bb = new QDialogButtonBox(QDialogButtonBox::Ok);
-    layout->addWidget(bb, row++, 0, 1, 3);
-    connect(bb, SIGNAL(accepted()), d, SLOT(accept()));
-
-    mainText->setWordWrap(true);
-    mainText->setOpenExternalLinks(true);
-    mainText->setText(aboutText);
-
-    d->setMinimumSize(m_viewManager->scalePixelSize(420),
-                      m_viewManager->scalePixelSize(200));
-    
-    d->exec();
-
-    delete d;
+    (new TextDialog(this,
+                    tr("About %1").arg(QApplication::applicationName()),
+                    aboutText,
+                    QApplication::windowIcon().pixmap(64, 64)))->open();
 }
 
 void
 MainWindow::keyReference()
 {
     m_keyReference->show();
-}
-
-void
-MainWindow::newerVersionAvailable(QString version)
-{
-    m_newerVersionIs = version;
-    
-    //!!! nicer URL would be nicer
-    QSettings settings;
-    settings.beginGroup("NewerVersionWarning");
-    QString tag = QString("version-%1-available-show").arg(version);
-    if (settings.value(tag, true).toBool()) {
-        QString title(tr("Newer version available"));
-        QString text(tr("<h3>Newer version available</h3><p>You are using version %1 of Tony, but version %2 is now available.</p><p>Please see the <a href=\"http://code.soundsoftware.ac.uk/projects/tony/\">Tony website</a> for more information.</p>").arg(TONY_VERSION).arg(version));
-        QMessageBox::information(this, title, text);
-        settings.setValue(tag, false);
-    }
-    settings.endGroup();
 }
 
 void

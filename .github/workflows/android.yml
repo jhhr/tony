@@ -1,7 +1,11 @@
 name: Android CI
 
 # On pull requests, and on default once they are merged into it. A
-# branch with no pull request is not built
+# branch with no pull request is not built.
+#
+# Never on pull_request_target or workflow_run: the key the APK is signed
+# with is a secret here, and those would hand it to the code of anybody's
+# pull request. pull_request gives one from a fork no secrets
 on:
   push:
     branches: [default]
@@ -27,6 +31,9 @@ env:
   ANDROID_NDK_HOME: /opt/android/sdk/ndk/27.2.12479018
   ANDROID_NDK_ROOT: /opt/android/sdk/ndk/27.2.12479018
   ANDROID_NDK_LATEST_HOME: /opt/android/sdk/ndk/27.2.12479018
+  # Where Gradle looks for the key it signs with. It would be ~/.android,
+  # but the runner sets XDG_CONFIG_HOME, which moves it
+  ANDROID_USER_HOME: /opt/android/user
 
 jobs:
   build:
@@ -48,6 +55,7 @@ jobs:
       run: |
         sudo mkdir -p /opt/android
         sudo chown "$(id -u):$(id -g)" /opt/android
+        mkdir -p "$ANDROID_USER_HOME"
     - name: install-packages
       run: |
         sudo apt-get update
@@ -86,8 +94,78 @@ jobs:
         key: ${{ steps.deps.outputs.cache-primary-key }}
     - name: build-tony
       run: deploy/android/build-tony.sh
+    # What Gradle fetches for the packaging: with it, it asks the network
+    # for nothing. Maven Central turns CI's runners away at times (429),
+    # for longer than build-apk.sh tries, so what a run got that failed is
+    # kept as well, for the next to go on from. Which files it needs goes
+    # by Qt's version
+    - name: restore-gradle
+      id: gradle
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper
+        key: android-gradle-${{ hashFiles('deploy/android/build-qt.sh') }}
+        restore-keys: android-gradle-${{ hashFiles('deploy/android/build-qt.sh') }}-part-
+    # Gradle signs with debug.keystore in $ANDROID_USER_HOME, and makes one
+    # up where there is none: here a new one at each run, and Android
+    # updates an app only with one signed with the same key. So the key is
+    # kept, as a secret (docs/building.md). Put there last and taken away
+    # again, so that only the packaging has it. A fork's pull request has
+    # no secret, and gets a key made up for it
+    - name: debug-key
+      id: key
+      env:
+        ANDROID_DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+      run: |
+        if [ -z "$ANDROID_DEBUG_KEYSTORE" ]; then
+            echo "::warning::No ANDROID_DEBUG_KEYSTORE secret: this APK is signed with a key of its own, and cannot update an installed Tony"
+            exit 0
+        fi
+        keystore=$ANDROID_USER_HOME/debug.keystore
+        (umask 077; printf %s "$ANDROID_DEBUG_KEYSTORE" | base64 -d > "$keystore") &&
+            listed=$(keytool -list -keystore "$keystore" \
+                -storepass android -alias androiddebugkey) || {
+            echo "::error::ANDROID_DEBUG_KEYSTORE is not the base64 of a keystore with the password android and the key androiddebugkey"
+            exit 1
+        }
+        echo "$listed"
+        echo "sha256=$(echo "$listed" | sed -n 's/.*(SHA-256): //p' | tr -d : | tr A-F a-f)" >> "$GITHUB_OUTPUT"
     - name: build-apk
+      id: apk
       run: deploy/android/build-apk.sh
+    - name: remove-debug-key
+      if: always()
+      run: rm -f "$ANDROID_USER_HOME/debug.keystore"
+    # With another key it would install on no phone that has Tony
+    - name: check-key
+      if: steps.key.outputs.sha256 != ''
+      run: |
+        signed=$(/opt/android/sdk/build-tools/36.0.0/apksigner verify --print-certs \
+            build-android/apk/Tony-debug.apk | sed -n 's/^.*certificate SHA-256 digest: //p')
+        echo "the kept key: ${{ steps.key.outputs.sha256 }}"
+        echo "the APK's:    $signed"
+        if [ "$signed" != "${{ steps.key.outputs.sha256 }}" ]; then
+            echo "::error::The APK is not signed with the key kept in ANDROID_DEBUG_KEYSTORE"
+            exit 1
+        fi
+    - name: save-gradle
+      if: steps.gradle.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper
+        key: ${{ steps.gradle.outputs.cache-primary-key }}
+    - name: save-gradle-part
+      if: failure() && steps.apk.outcome == 'failure' && steps.gradle.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper
+        key: ${{ steps.gradle.outputs.cache-primary-key }}-part-${{ github.run_id }}-${{ github.run_attempt }}
     - name: upload-apk
       uses: actions/upload-artifact@v4
       with:

@@ -126,6 +126,17 @@ gitignored. Pass the directory as the search path explicitly, or use `grep -rn` 
   the audio callback with the first block after `play()` (start-gap measurement);
   `getModels()` for tests; `removeModel()` tolerates a model already gone.
   `AudioGenerator::removeModel()`/`clearModels()` also delete the continuous synth.
+- `AudioCallbackPlaySource::setTransposition()`: every model played some semitones higher
+  or lower at its own speed, but for those that `setModelTransposable()` exempts.
+  `AudioGenerator` does it as it mixes, with a `TransposingReader` for each model's audio.
+  Why there, and what depends on it:
+  [architecture.md](architecture.md#transposed-playback).
+- `AudioCallbackPlaySource` records which frames its ring buffers were filled with
+  (`FilledFrames`), by which new buffers carry on from the old ones, and `play()` empties
+  new buffers that have not taken over. Upstream works it out from how far the buffers were
+  filled, which its own comment calls incorrect with several selections, and which is wrong
+  in a loop too. It seldom shows there, as upstream fills all of a buffer at once; that is
+  what transposing is too slow for.
 - `SVFileReader` restores the `start` attribute of wave file models (upstream wrote it and
   never read it). Only older `.ton` files need it now.
 - `MainWindowBase::suspendAudioOnStop()`, a virtual that `stop()` asks before it suspends
@@ -139,6 +150,14 @@ gitignored. Pass the directory as the search path explicitly, or use `grep -rn` 
 
 ### svgui
 
+- `Layer::setDisplayRatio()`: a layer's frequencies shown as so many times what they are,
+  for music that is played transposed, with its model as it is. The view applies it to the
+  scale it gives a layer to place its values by
+  (`getEffectiveVerticalExtentsForLayer()`), so drawing, finding what is under the pointer
+  and dragging all go by it, and the scale that is painted does not move. The time-value
+  and flexi-note layers write and take in values as they are shown, and the spectrogram,
+  which places its bins itself, does as they do. It is not saved with the layer. Why it is
+  there: [architecture.md](architecture.md#smaller-features).
 - `ViewManager`: `checkPlayStatus` timer 500 ms → 20 ms, so the cursor keeps up with the
   live dots.
 - `ViewManager::setRecordStartFrame()` / `getRecordStartFrame()`: while recording, the
@@ -381,6 +400,19 @@ cloud session.
   signal to use would be `Document::modelAboutToBeReleased(ModelId)`. Tony avoids the
   consequence by stopping the recording and releasing the model in a fixed order (see
   [recording.md](recording.md)); whether `m_model` can dangle otherwise was not looked into.
+- **bqfft and Rubber Band break each other's FFTW**, where both use it. Neither is a fork
+  (Rubber Band is the system's library, with a copy of bqfft's code in it), so it is met in
+  `main/SharedFftw` ([architecture.md](architecture.md#the-two-fft-libraries)). Each has a
+  lock and a count of FFTs of its own, and calls `fftw_cleanup()` when its count is at 0,
+  also at the end of an FFT that was never used: the plans of the other library are then
+  gone, and it crashes when it uses or destroys one. The cure upstream would be no cleanup
+  at all, and FFTW's own planner lock.
+- `AudioGenerator::mixDenseTimeValueModel()` makes a small jump in the sound where playback
+  goes back to the start of a selection in a loop, or on to another selection. It reads the
+  audio for the fade-in from 25 frames before that point, and then plays it from there on
+  as if it began at the point: those frames are heard twice, and 25 are left out where the
+  chunk being mixed ends. Upstream's, and the same at any transposition. Found by reading,
+  not measured or heard.
 - The play-start callback is passed the frames actually got, not the requested block size.
 - `View::removeLayer()` does not disconnect `layerMeasurementRectsChanged`.
 - `svcore/base/PlayParameterRepository.cpp` keeps its play parameters in a `std::map` with

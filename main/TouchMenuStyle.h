@@ -18,11 +18,13 @@
 #include <QPointer>
 #include <QProxyStyle>
 
+class QDialog;
 class QMenu;
 
 /**
- * Menus for a touch screen, as the application's style on Android (the
- * style it wraps does everything else).
+ * Menus for a touch screen, and dialogs with a frame, as the
+ * application's style on Android (the style it wraps does everything
+ * else).
  *
  * A menu taller than the screen scrolls, one column high, where Qt's
  * styles would lay it out in columns and let the ones that do not fit
@@ -37,6 +39,9 @@ class QMenu;
  * may use (PopupArea): clear of the system bars an app drawn edge to
  * edge lies under, which the main window's safe area margins give, and
  * of the top and bottom edges of the screen by edgeMargin.
+ *
+ * A dialog gets a line around it. A desktop's window manager frames it;
+ * Android does not, and it is of the colour of the window behind it.
  *
  * Built everywhere and tested on the desktop, whose style is left as it
  * is: only main() on Android installs it.
@@ -69,7 +74,8 @@ public:
                     const QStyleOption *option = nullptr,
                     const QWidget *widget = nullptr) const override;
 
-    // Each menu the style is given watches for a finger dragged over it
+    // Each menu the style is given watches for a finger dragged over it,
+    // and each dialog is painted with its frame
     void polish(QWidget *widget) override;
     void unpolish(QWidget *widget) override;
     using QProxyStyle::polish;
@@ -81,6 +87,8 @@ protected:
 private:
     // The height a finger moves to scroll the menu by one row
     static int rowHeight(QMenu *menu);
+
+    static void paintFrame(QDialog *dialog);
 
     // Whether widget is a combo box's list, a popup window of its own
     static bool isComboList(const QWidget *widget);

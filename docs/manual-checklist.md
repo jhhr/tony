@@ -221,9 +221,12 @@ Not tried yet.
    Cloud review, 2026-09-25: the band is a clear orange strip over the grey waveform at
    every zoom; faded brown reads as secondary to the black reference; during a take the
    reference pitch is hidden, so dark brown only has to stand out from the dots, which it
-   does. Even 1920 px wide, the bottom toolbar overflows: what comes after Pre-roll, the
-   octave buttons included, is behind its » menu. Fonts there are Linux ones; how wide the
-   toolbars are on Windows is for the Windows screenshots.
+   does.
+   The bottom toolbar: on Linux, offscreen and with three fonts (2026-12-23), all of it
+   fits from a window about 1250 to 1410 px wide on; in a narrower one its last buttons go
+   behind the » at its end. On Windows it has not been looked at: at the window size and
+   the display scaling you use, is anything behind the »? As the window gets narrower the
+   gaps between the groups close first: are the groups still told apart then?
 5. **Take operations clear the undo history with no prompt** (all but Rename): acceptable
    in use?
 6. **Log out with unsaved takes** on Windows: its test does not run there, because
@@ -311,6 +314,25 @@ Not tried yet.
     down, and every take plays. Then copy the song's `.ton` in the file manager (`<song> -
     Copy.ton`), record into the song and save it, and close Tony: the file the copy names
     is still in the folder, and the copy opens with every take playing.
+17. **Transposing the music**, by ear, with a real song and its background music: − and +
+    after "Transpose:" in the bottom toolbar, or Takes > Transpose. It has been run on
+    Linux against a fake device only.
+    - At +1, +5, −5 and +12: is the pitch right, and does the music sound good enough to
+      sing to, voices and drums alike? And how is it at −12, +24 and −24, the furthest it
+      goes?
+    - Play starts as promptly as in the song's own key, from the start of the song and
+      from its middle.
+    - Change the key while it plays, and while a selection plays in a loop; move the
+      reference's level too. The change is heard within a moment, with no gap, no click
+      and nothing repeated. (A small click where a loop goes back to its start would be an
+      older fault: [forks.md](forks.md#known-defects-in-the-forks-not-fixed).)
+    - Record a take at +1 and play it back: it lines up with the music as takes in the
+      song's own key do, and the voice sounds as it was sung. Switch between it and a take
+      at 0: the music follows. Save, close and open the session: each take has its key.
+    - The black pitch track, the notes and the spectrogram move up and down with the
+      music, and the scale along the left stays: do they show what you hear, in each take
+      as you switch between two in different keys? Drag a note and outline a region with
+      Shift held, transposed: both act on what is under the pointer.
 
 ## 4. Lyrics
 
@@ -479,8 +501,9 @@ The design is in [port-android.md](port-android.md) and
    on screen, the texts scroll by a finger, the indicator in the status bar expands on a
    tap, and Make Small collapses it again. Used in the dev runs, but not reported on.
 10. **The other dialogs**: the take name, message boxes, Edit Display Extents and the
-    lyrics' dialogs should fit; What's New and About (at a large font) do not, and the Key
-    and Mouse Reference is placed by Qt. Which of these matter on a phone?
+    lyrics' dialogs should fit, and so should About and What's New, whose texts scroll by
+    a finger. Each has a thin dark line around it. The Key and Mouse Reference, which has
+    none, is placed by Qt: does it matter on a phone?
 11. **By finger**: the take box in the toolbar, the long-press menu (it waits for a tap),
     a selection dragged in the ruler strip, and the song scroll bar's thumb when it is at
     its narrowest (16 dp: a press just beside it centres the panes there instead of
@@ -498,6 +521,18 @@ The design is in [port-android.md](port-android.md) and
     still holds the file the song was opened with and the first save's. Open the song on
     the desktop once the sync is done, or on the phone again: those two go, and the log
     says "deleted 2 take audio file(s) the session no longer names".
+15. **Transposing on the phone**: section 3, item 17, with the reference alone, then with
+    background music as well, and then during a take with the reference playing. Does
+    playback break up, or start late? (A take made while it broke up is not in time after
+    that.) Does half an hour of it warm the phone, or drain the battery faster than in the
+    song's own key? What it costs there has not been measured.
+16. **The toolbars by finger**: with the Show and Play controls open, are −, + and the » at
+    the end of the bar easy to hit, and 8vb and 8va, which are smaller? In the toolbar of
+    large buttons, is the last one, which shows and hides those controls, on the screen or
+    behind that toolbar's »? With Linux's fonts it is behind it at the phone's width.
+17. **The welcome**, the first time a build with it is started: all of it is on screen, or
+    scrolls by a finger (with a large font in Android's settings), clear of the bars; OK
+    and Back both close it, and it does not come again.
 
 A Windows touch screen has not been tried either: Windows makes its own mouse events from
 touches, and its own right click from a press and hold.

@@ -21,7 +21,10 @@
 # androiddeployqt then adds Qt's libraries and plugins and the NDK's C++
 # library to build-android/android-build/, a Gradle project, and runs
 # Gradle, which strips the libraries (it knows the NDK's version) and
-# signs the APK with ~/.android/debug.keystore, made on its first run.
+# signs the APK with ~/.android/debug.keystore, made on its first run
+# where there is none (in $ANDROID_USER_HOME instead, if that is set, or
+# else in $XDG_CONFIG_HOME/.android). CI gives it the one that it keeps
+# (docs/building.md).
 #
 # The manifest is deploy/android/package/AndroidManifest.xml; the icon is
 # added from icons/.
@@ -37,7 +40,8 @@
 # Gradle fetches the Android Gradle plugin and its dependencies from
 # Google's repository and Maven Central on its first run, and Maven
 # Central has answered 429 Too Many Requests: a Gradle run that fails for
-# want of the network is tried again, three times at most. The log is
+# want of the network is tried again, five times at most, over a quarter
+# of an hour. It keeps what it got, so that each goes further. The log is
 # /opt/android/logs/tony-apk.log. It ends by checking the APK.
 #
 # Usage, from anywhere:
@@ -215,11 +219,12 @@ while true; do
         break
     fi
     this_attempt=$(sed -n "/^=== attempt $attempt\$/,\$p" "$log")
-    if [ "$attempt" -lt 3 ] &&
+    if [ "$attempt" -lt 5 ] &&
            echo "$this_attempt" |
                grep -qE "status code 429|Too Many Requests|Connection reset|timed out"; then
-        echo "  Gradle was turned away for now; trying again in $attempt minute(s)"
-        sleep $((60 * attempt))
+        minutes=$((1 << (attempt - 1)))
+        echo "  Gradle was turned away for now; trying again in $minutes minute(s)"
+        sleep $((60 * minutes))
         attempt=$((attempt + 1))
         continue
     fi
@@ -271,8 +276,11 @@ for so in "$unpacked/lib/$abi/"*.so; do
 done
 echo "  they are stripped, and load nothing but each other and Android's libraries"
 
-"$build_tools/apksigner" verify "$apk"
-echo "  apksigner: verified"
+# Which key it is, as Android updates an installed Tony only with an APK
+# signed with the same one
+certificates=$("$build_tools/apksigner" verify --print-certs "$apk")
+echo "  apksigner: verified, signed with the key of the certificate"
+echo "$certificates" | sed -n 's/^.*certificate SHA-256 digest: /    SHA-256 /p'
 "$build_tools/zipalign" -c -P 16 4 "$apk"
 echo "  zipalign: aligned for 16 KB pages"
 

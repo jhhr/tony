@@ -18,8 +18,11 @@
 #include "TestTouchGestures.h"
 #include "TestCompactLayout.h"
 #include "TestTouchMenuStyle.h"
+#include "TestTransposition.h"
 #include "TestLyricsLayer.h"
 #include "TestPlotSize.h"
+#include "TestDisplayRatio.h"
+#include "TestWelcomeDialog.h"
 #include "TestUiChecks.h"
 #include "TestAudioCheck.h"
 
@@ -97,6 +100,12 @@ int main(int argc, char *argv[])
     }
 
     {
+        TestTransposition t;
+        if (runSuite(&t, argc, argv)) ++good;
+        else ++bad;
+    }
+
+    {
         TestLyricsLayer t;
         if (runSuite(&t, argc, argv)) ++good;
         else ++bad;
@@ -104,6 +113,18 @@ int main(int argc, char *argv[])
 
     {
         TestPlotSize t;
+        if (runSuite(&t, argc, argv)) ++good;
+        else ++bad;
+    }
+
+    {
+        TestDisplayRatio t;
+        if (runSuite(&t, argc, argv)) ++good;
+        else ++bad;
+    }
+
+    {
+        TestWelcomeDialog t;
         if (runSuite(&t, argc, argv)) ++good;
         else ++bad;
     }

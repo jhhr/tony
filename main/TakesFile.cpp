@@ -72,6 +72,14 @@ bool isTakeFileName(QString path)
 
 const QString takesSuffix = ".takes";
 
+// Left out for none, so that a session that uses no transposition is
+// written as it was before there was one
+QString transposeAttribute(int semitones)
+{
+    if (semitones == 0) return "";
+    return QString(" transpose=\"%1\"").arg(semitones);
+}
+
 // The takes folder a cleaned path is in, at any depth: the nearest folder
 // above it with a name as takesFolder() gives one.  "" for none
 QString takesFolderHolding(QString cleanedPath)
@@ -105,18 +113,21 @@ TakesFile::toXml(const SingingTakes &takes, QString sessionPath,
 {
     QString xml;
 
-    xml += QString("%1<takes active=\"%2\">\n")
-        .arg(indent)
-        .arg(XmlExportable::encodeEntities(takes.getActiveName()));
+    xml += QString("%1<takes active=\"%2\"%3>\n")
+        .arg(indent,
+             XmlExportable::encodeEntities(takes.getActiveName()),
+             takes.getTakeCount() == 0 ?
+             transposeAttribute(takes.getTransposition()) : QString());
 
     for (const SingingTakes::Take &take : takes.getTakes()) {
-        // One arg() for all three: with one each, a "%1" or "%3" in the
+        // One arg() for all four: with one each, a "%1" or "%3" in the
         // take's name would be filled in by the next
-        xml += QString("%1  <take name=\"%2\" audio=\"%3\"/>\n")
+        xml += QString("%1  <take name=\"%2\" audio=\"%3\"%4/>\n")
             .arg(indent,
                  XmlExportable::encodeEntities(take.name),
                  XmlExportable::encodeEntities
-                 (relativeAudioPath(sessionPath, take.audioPath)));
+                 (relativeAudioPath(sessionPath, take.audioPath)),
+                 transposeAttribute(take.transposition));
     }
 
     for (const QString &path : obsolete) {
@@ -161,10 +172,15 @@ TakesFile::readFrom(QXmlStreamReader &reader)
                 inTakes = true;
                 takes.found = true;
                 takes.active = reader.attributes().value("active").toString();
+                // 0 where there is none
+                takes.transposition =
+                    reader.attributes().value("transpose").toInt();
             } else if (inTakes && name == "take") {
                 Take take;
                 take.name = reader.attributes().value("name").toString();
                 take.audioPath = reader.attributes().value("audio").toString();
+                take.transposition =
+                    reader.attributes().value("transpose").toInt();
                 // A take is its name: one without a name is no take
                 if (take.name != "") takes.takes.push_back(take);
             } else if (inTakes && name == "obsolete") {
