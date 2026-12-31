@@ -34,6 +34,8 @@ cannot find with only a warning; the workflow's `pacman -Q` afterwards fails ins
 
 It reads `MSYS2_MINGW` and puts `mingw64\bin` and msys2's `usr\bin` on `PATH` itself.
 From PowerShell its output is safe to capture: `.\build.bat *> tmp\build.log`.
+When a build fails on a stale static library (below), it deletes that library and builds
+once more by itself, in `build`, `run` and `test`.
 
 ## From Git Bash (what an agent's Bash tool usually is)
 
@@ -76,6 +78,13 @@ Each part of that is there because of something that went wrong:
   the CHP plugin a frequency range's re-analysis runs: the app suite's test of one skips
   without it.
 - `Tony.exe` cannot be relinked while it is running. Close the app first.
+- **`ar.exe: libtonyapp.a: No such file or directory`**, while linking that very library,
+  comes of a source file removed or renamed since the last build, a pull included. The
+  static libraries are thin archives, which hold only the paths of their `.obj` files.
+  Reconfiguring deletes the `.obj` of the source that went, but on Windows meson updates
+  the old archive where it is, and `ar` stops at the path that leads nowhere, naming the
+  archive and not the file. Delete the libraries, `rm build_mingw/lib*.a`, and build again:
+  they are only linked anew, nothing is recompiled. `meson setup --wipe` is not needed.
 
 Success is `[N/N] Linking target ...` and `exit:0`; nothing to do is `ninja: no work to
 do.` and `exit:0`.

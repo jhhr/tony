@@ -57,12 +57,21 @@ if not exist "%BUILD_DIR%\build.ninja" (
 :: ignores the analysis parameters it does not have
 echo Building Tony.exe and pyin.dll ...
 ninja -C "%BUILD_DIR%" Tony.exe pyin.dll
-if errorlevel 1 (
-    echo.
-    echo BUILD FAILED. See errors above.
-    exit /b %errorlevel%
-)
+set RESULT=%errorlevel%
+if "%RESULT%"=="0" goto :built
 
+call :drop_stale_archives
+if not errorlevel 1 goto :build_failed
+ninja -C "%BUILD_DIR%" Tony.exe pyin.dll
+set RESULT=%errorlevel%
+if "%RESULT%"=="0" goto :built
+
+:build_failed
+echo.
+echo BUILD FAILED. See errors above.
+exit /b %RESULT%
+
+:built
 echo.
 echo Build succeeded: %BUILD_DIR%\Tony.exe
 if /i "%ACTION%"=="run" goto :launch
@@ -78,7 +87,32 @@ if not exist "%BUILD_DIR%\build.ninja" (
 
 echo Building and running tests ...
 meson test -C "%BUILD_DIR%" --print-errorlogs
+set RESULT=%errorlevel%
+if "%RESULT%"=="0" exit /b 0
+
+call :drop_stale_archives
+if not errorlevel 1 exit /b %RESULT%
+meson test -C "%BUILD_DIR%" --print-errorlogs
 exit /b %errorlevel%
+
+:: ── stale archives ───────────────────────────────────────────────────────────
+:: The static libraries are thin archives: lists of paths to .obj files. On
+:: Windows the build updates the old archive in place, and ar fails on one that
+:: still lists the .obj of a source file since removed or renamed. Deletes such
+:: archives, and returns 1 if there was one, for the caller to build again.
+:drop_stale_archives
+set STALE=0
+for %%A in ("%BUILD_DIR%\lib*.a") do call :check_archive "%%~A"
+exit /b %STALE%
+
+:check_archive
+ar t %1 >nul 2>&1
+if not errorlevel 1 exit /b 0
+echo.
+echo %~nx1 lists object files that are gone. Deleting it and building again ...
+del %1
+set STALE=1
+exit /b 0
 
 :: ── launch ───────────────────────────────────────────────────────────────────
 :launch
