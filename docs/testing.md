@@ -390,7 +390,13 @@ The rules of the edits themselves are tested without a window, in `TestLyricsEdi
   (`setAudioImplementations()`, `doRebuildAudioDriverMenus()`), so that they are shown.
 - The app and dev mains draw text without sub-pixel anti-aliasing. Ubuntu's fontconfig asks
   for it and Qt 6.4 follows it: the scale's labels then have orange fringes, which
-  `TestUiChecks` takes for live dots. A new main that shows a window needs the same.
+  `TestUiChecks` takes for live dots. On Windows they also give the font by name, Arial:
+  the offscreen platform asks for "Sans Serif", which Windows does not have, and Qt then
+  takes any font installed. On one machine that was a font of ornaments twice as wide, and
+  the toolbars did not fit the windows of `TestCompactLayout` and `TestUiChecks`. Segoe UI,
+  which Tony itself has on Windows, will not do: it is 16 pixels high there, svgui draws
+  everything larger from a font of more than 15, and `TestPlotSize` compares pixels. A new
+  main that shows a window needs the same.
 - With `FakeAudioIO`'s `inputFollowsPlayback`, `inputDelay` must be at least one block.
   The device delivers about two blocks before the application sets its recording flag;
   `inputIsKept` counts only input that was kept, which exact start-gap tests need.

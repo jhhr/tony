@@ -25,6 +25,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFont>
+#include <QFontDatabase>
 #include <QtTest>
 
 #include <iostream>
@@ -55,9 +56,15 @@ int main(int argc, char *argv[])
                            ("test-tony-dev",
                             qEnvironmentVariable("TONY_TEST_SHARD")));
 
-    // Text in shades of grey, as in test-tony-app
+    // Text in shades of grey, and on Windows in a font that is there, as
+    // in test-tony-app
     QFont font = QApplication::font();
     font.setStyleStrategy(QFont::NoSubpixelAntialias);
+#ifdef Q_OS_WIN
+    if (!QFontDatabase::hasFamily(font.family())) {
+        font.setFamily("Arial");
+    }
+#endif
     QApplication::setFont(font);
 
     // The real pYIN plugin, from next to this executable only

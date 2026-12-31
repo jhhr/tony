@@ -33,6 +33,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFont>
+#include <QFontDatabase>
 #include <QtTest>
 
 #include <iostream>
@@ -73,6 +74,17 @@ int main(int argc, char *argv[])
     // the fringes for dots
     QFont font = QApplication::font();
     font.setStyleStrategy(QFont::NoSubpixelAntialias);
+#ifdef Q_OS_WIN
+    // The offscreen platform asks for "Sans Serif", which Windows does not
+    // have, and Qt may then take any font installed, such as one of
+    // ornaments twice as wide: toolbars no longer fit the windows that
+    // the tests give them. Not Segoe UI, Tony's font there: it is more
+    // than the 15 pixels high from which svgui draws everything larger,
+    // and TestPlotSize compares pixels
+    if (!QFontDatabase::hasFamily(font.family())) {
+        font.setFamily("Arial");
+    }
+#endif
     QApplication::setFont(font);
 
     // Tier 4 runs the real pYIN plugin, which the build leaves next to
