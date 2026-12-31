@@ -66,6 +66,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <vector>
 
 class TestAudioCheck : public QObject
@@ -649,6 +650,12 @@ class TestAudioCheck : public QObject
         case AudioCheckRunner::Step::AnalysingTake: return "analysing the take";
         }
         return "";
+    }
+
+    // The step and which punch-in it is of: "recording 1"
+    static QString stepName(const AudioCheckRunner::Progress &progress) {
+        return QString("%1 %2").arg(stepName(progress.step))
+            .arg(progress.punchIn);
     }
 
     // The window as a phone shows it: the compact layout, in the part of
@@ -1399,14 +1406,14 @@ private slots:
         makeWindow(loopback());
 
         QStringList problems;
-        int looks = 0;
+        std::map<QString, int> looks; // by step
         bool recorded = false;
         QTimer sampler;
         connect(&sampler, &QTimer::timeout, &sampler, [&]() {
             if (!m_window->audioCheck()->isRunning()) return;
             if (m_window->recordTarget()->isRecording()) recorded = true;
             if (!recorded) return;
-            ++looks;
+            ++looks[stepName(m_progress.back())];
             const QString problem = checkPlaybackProblem();
             if (problem != "" && !problems.contains(problem)) {
                 problems << problem;
@@ -1441,12 +1448,23 @@ private slots:
                                 .arg(e.arrival.levelDb)));
         }
 
-        // The playback, looked at every 20 ms from the first take on:
-        // neither the analyses nor the next take put anything back
-        QVERIFY2(looks >= 200,
-                 qPrintable(QString("looked %1 times").arg(looks)));
+        // The playback, looked at from the first take on, every 20 ms or
+        // as often as the machine gets round to it: neither the analyses
+        // nor the next take put anything back. Each step has to have been
+        // looked at, a take of a few seconds more than a few times; how
+        // many looks there were in all says no more than how fast the
+        // machine is
         QVERIFY2(problems.isEmpty(),
                  qPrintable("during the check: " + problems.join(" | ")));
+        const std::map<QString, int> fewest {
+            { "recording 1", 20 }, { "analysing the take 1", 3 },
+            { "recording 2", 20 }, { "analysing the take 2", 3 }
+        };
+        for (const auto &f : fewest) {
+            QVERIFY2(looks[f.first] >= f.second,
+                     qPrintable(QString("looked %1 times while %2")
+                                .arg(looks[f.first]).arg(f.first)));
+        }
         const QString after = checkPlaybackProblem();
         QVERIFY2(after == "", qPrintable("after the check: " + after));
         QCOMPARE(analyserSettings(), settingsBefore);
@@ -1475,8 +1493,7 @@ private slots:
                      qPrintable(QString("%1 s left after %2 s")
                                 .arg(p.secondsLeft).arg(left)));
             left = p.secondsLeft;
-            const QString step =
-                QString("%1 %2").arg(stepName(p.step)).arg(p.punchIn);
+            const QString step = stepName(p);
             if (steps.isEmpty() || steps.back() != step) steps << step;
             if (p.step == AudioCheckRunner::Step::Recording) {
                 ++reportsWhileRecording[p.punchIn];
